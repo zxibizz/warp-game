@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en" class="loading">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b1022">
+<meta name="description" content="">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Warp">
+<title>Warp</title>
+<link rel="manifest" href="manifest.webmanifest">
+<script>if (navigator.standalone === true) document.documentElement.classList.add('pwa');   // before the first paint: see kit/shell.js</script>
+<link rel="icon" href="icons/favicon-64.png" sizes="64x64">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="kit/ui.css">
+<style>
+  /* the game's colours and its own screens; the shell's rules are in kit/ui.css */
+  :root { --bg: #0b1022; --cta: #ffcf4a; --cta-ink: #3a2a00; --cta-edge: #c99a17; --accent: #3d8be0; --hot: #ff6a55; --gold: #ffcf4a; }
+  #home h1 { margin: 8vh 0 0; font-size: clamp(44px, 17vw, 110px); font-weight: 900; letter-spacing: .02em; color: #fff;
+    text-shadow: 0 .05em 0 #3d5fd0, 0 .12em .3em rgba(60, 110, 255, .5); }
+  #home .row { margin-top: 14px; }
+  #home .cta { margin: auto 0 4vh; }
+  #home #btnNew { margin-bottom: 9vh; background: var(--glass); color: var(--ink); border: 0; }
+  #home #btnNew.arm { background: var(--hot); color: #fff; }
+  /* a phone on its side: little height */
+  @media (orientation: landscape) and (max-height: 540px) {
+    #home h1 { margin-top: 0; font-size: clamp(34px, 15vh, 72px); line-height: 1.1; }
+    #home .row { margin-top: 6px; }
+    #home .cta { width: 80px; height: 80px; font-size: 46px; margin: auto 0 2vh; }
+    #home #btnNew { position: absolute; margin: 0; right: calc(var(--right) + 24px); bottom: calc(var(--bottom) + 18px); }
+  }
+  .nut { width: 20px; height: 20px; }
+  /* the fight: hull and shield cells, the bar of the fight, the goal, the maneuver button */
+  .hud #scrapPill { margin-left: auto; }
+  .pips { display: flex; gap: 3px; align-items: center; height: 40px; padding: 0 10px; border-radius: 20px; background: rgba(8, 12, 30, .55); }
+  .pips i { width: 9px; height: 18px; border-radius: 3px; background: rgba(255, 255, 255, .18); }
+  .pips i.h { background: #f3f6ff; }
+  .pips i.s { background: #6fc3ff; height: 14px; }
+  .pips i.gap { width: 5px; background: none; }
+  #bar { position: absolute; left: 14px; right: 14px; top: calc(var(--top) + 66px); height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .16); overflow: hidden; pointer-events: none; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--gold); border-radius: 3px; }
+  #bar.boss i { background: var(--hot); }
+  #goal { position: absolute; left: 0; right: 0; top: calc(var(--top) + 84px); text-align: center; font-weight: 800; font-size: 17px; padding: 0 20px;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, .7); pointer-events: none; animation: goal 3.4s both; }
+  @keyframes goal { 0% { opacity: 0; translate: 0 -8px; } 10%, 80% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
+  .fab { position: absolute; bottom: calc(var(--bottom) + 22px); width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(8, 12, 30, .55); box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); touch-action: none; font-size: 40px; color: #fff; }
+  .fab:active { transform: scale(.94); }
+  #btnAct { right: calc(var(--right) + 18px); --cd: 0; }
+  #btnAct img { width: 52px; height: 52px; opacity: calc(1 - var(--cd) * .65); }
+  #btnAct::after { content: ""; position: absolute; inset: -2px; border-radius: 50%;
+    background: conic-gradient(rgba(8, 12, 30, .7) calc(var(--cd) * 360deg), transparent 0); pointer-events: none; }
+  #btnAct.ready { box-shadow: 0 0 0 3px #7fe3ff, 0 0 18px rgba(127, 227, 255, .6); }
+  #btnJump { left: calc(var(--left) + 18px); background: var(--gold); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); animation: kit-upd 1.6s ease-in-out infinite; }
+  /* between the fights: the ship's row, the map */
+  .shiprow { display: flex; gap: 8px; align-items: flex-start; justify-content: center; }
+  .slot { position: relative; width: 50px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .slot img { width: 46px; height: 46px; display: block; }
+  .lv { display: flex; gap: 3px; height: 6px; }
+  .lv i { width: 12px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .25); }
+  .lv i.on { background: var(--gold); }
+  .card .lv i { background: rgba(29, 36, 51, .2); }
+  .card .lv i.on { background: #d99a00; }
+  #map { gap: 10px; }
+  #map .status { display: flex; gap: 10px; align-items: center; }
+  #mapNodes { position: relative; flex: 1; align-self: stretch; display: flex; flex-direction: column-reverse; justify-content: space-evenly; min-height: 0; max-width: 520px; width: 100%; margin: 0 auto; }
+  #mapNodes svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; pointer-events: none; }
+  #mapNodes svg line { stroke: rgba(255, 255, 255, .22); stroke-width: 3; stroke-linecap: round; }
+  #mapNodes svg line.on { stroke: var(--gold); stroke-dasharray: 2 9; stroke-width: 4; }
+  #mapNodes svg line.done { stroke: rgba(255, 255, 255, .6); }
+  .mrow { display: flex; justify-content: space-evenly; position: relative; }
+  .node { position: relative; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; font-weight: 700; color: #fff; opacity: .6; text-shadow: 0 1px 4px #000; }
+  .node .pic { position: relative; width: 60px; height: 60px; border-radius: 50%; background: rgba(8, 12, 30, .6); box-shadow: 0 0 0 2px rgba(255, 255, 255, .3); display: grid; place-items: center; }
+  .node .pic > img { width: 42px; height: 42px; }
+  .node .rw { position: absolute; right: -8px; bottom: -6px; width: 28px; height: 28px; }
+  .node .rw.x2::after { content: "×2"; position: absolute; left: 22px; bottom: 0; font-size: 12px; font-weight: 800; color: var(--gold); text-shadow: 0 1px 3px #000; }
+  .node.can { opacity: 1; }
+  .node.can .pic { box-shadow: 0 0 0 3px var(--gold), 0 0 16px rgba(255, 207, 74, .55); animation: pulse 1.4s ease-in-out infinite; }
+  .node.here .pic { box-shadow: 0 0 0 4px #7fe3ff, 0 0 16px rgba(127, 227, 255, .7); }
+  .node:disabled { cursor: default; }
+  @keyframes pulse { 50% { transform: scale(1.07); } }
+  /* cards: the choice of a module, the shipyard, a module's sheet */
+  .card h2 { margin: 0; font-size: 22px; font-weight: 800; text-align: center; }
+  .card.wide { width: min(380px, 100%); gap: 10px; padding: 18px 16px; max-height: 100%; overflow-y: auto; touch-action: pan-y; }
+  .mod { align-self: stretch; display: flex; gap: 12px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 18px; background: rgba(29, 36, 51, .07); color: var(--ink); }
+  button.mod:active { transform: scale(.98); }
+  .mod > img { width: 52px; height: 52px; flex: none; }
+  .mod .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .mod b { font-size: 17px; }
+  .mod small { font-size: 13px; line-height: 1.25; opacity: .8; }
+  .mod .sub { font-size: 12px; font-weight: 700; opacity: .6; text-transform: uppercase; letter-spacing: .04em; }
+  .buy { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; border-radius: 20px; background: var(--cta); color: var(--cta-ink);
+    font-weight: 800; font-size: 16px; box-shadow: 0 3px 0 var(--cta-edge); }
+  .buy svg { font-size: 20px; }
+  .buy img { width: 18px; height: 18px; }
+  .buy:disabled { opacity: .4; box-shadow: none; }
+  .buy:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--cta-edge); }
+  .buy.plain { background: rgba(29, 36, 51, .1); box-shadow: none; }
+  .shake { animation: shake .35s; }
+  @keyframes shake { 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
+  .card .pips { background: rgba(29, 36, 51, .1); }
+  .card .pips i { background: rgba(29, 36, 51, .18); }
+  .card .pips i.h { background: #2a3350; }
+  .yrow { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #over .big { font-size: 34px; font-weight: 900; text-align: center; line-height: 1.1; }
+  #over.won .big { color: #c98a00; }
+  .info img.big { width: 96px; height: 96px; }
+  .info p { margin: 0; text-align: center; font-size: 16px; line-height: 1.3; }
+  .info .l2 { font-size: 14px; opacity: .75; display: flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="hud" id="hud" hidden>
+  <button class="ib solid" id="btnPause" data-t-aria="kit.pause"><svg><use href="#i-pause"/></svg></button>
+  <span class="pips" id="pips" role="img"></span>
+  <span class="pill num" id="scrapPill" data-t-aria="a11y.scrap"><img class="nut" id="nutHud" alt=""><span id="scrapN">0</span></span>
+</div>
+<div id="bar" hidden><i id="barFill"></i></div>
+<div id="goal" hidden></div>
+<button class="fab" id="btnAct" data-t-aria="a11y.act" data-tap hidden><img id="actPic" alt=""></button>
+<button class="fab" id="btnJump" data-t-aria="a11y.jump" hidden><svg><use href="#i-jump"/></svg></button>
+
+<main id="home" class="screen" hidden>
+  <div class="bar">
+    <span><a class="ib solid" id="btnHub" href="../" data-t-aria="hub" hidden><svg><use href="#i-back"/></svg></a></span>
+    <span class="tools">
+      <button class="ib solid upd" id="btnUpdate" data-t-aria="kit.update" hidden><svg><use href="#i-update"/></svg></button>
+      <button class="ib solid" id="btnLang" data-t-aria="lang.title"><svg><use href="#i-globe"/></svg></button>
+      <button class="ib solid" id="btnSet" data-t-aria="kit.settings"><svg><use href="#i-gear"/></svg></button>
+    </span>
+  </div>
+  <h1 data-t="app.name">Warp</h1>
+  <div class="row">
+    <span class="pill num" data-t-aria="a11y.wins"><svg><use href="#i-trophy"/></svg><span id="winsN">0</span></span>
+    <span class="pill num" id="bestPill"><span data-t="sector">Sector</span> <span id="bestN">1</span></span>
+  </div>
+  <button class="cta" id="btnPlay" data-t-aria="kit.play"><svg><use href="#i-play"/></svg></button>
+  <button class="ob" id="btnNew" data-t-aria="a11y.newrun" hidden><svg><use href="#i-again"/></svg></button>
+</main>
+
+<section id="map" class="screen" hidden>
+  <div class="bar">
+    <button class="ib solid" id="btnMapHome" data-t-aria="kit.home"><svg><use href="#i-home"/></svg></button>
+    <span class="status">
+      <span class="pill num" id="mapSector"></span>
+      <span class="pill num" data-t-aria="a11y.scrap"><img class="nut" id="nutMap" alt=""><span id="mapScrap">0</span></span>
+    </span>
+  </div>
+  <span class="pips" id="mapPips" role="img"></span>
+  <div class="shiprow" id="mapShip"></div>
+  <div id="mapNodes"></div>
+</section>
+
+<section id="reward" class="screen tint" hidden>
+  <div class="card wide" role="dialog" aria-modal="true">
+    <h2 data-t="reward.title">Choose a module</h2>
+    <div id="offers" style="display: contents"></div>
+    <button class="buy plain" id="btnSkip"><img id="nutSkip" alt=""><span id="skipN"></span><span data-t="a11y.skip"></span></button>
+  </div>
+</section>
+
+<section id="yard" class="screen tint" hidden>
+  <div class="card wide" role="dialog" aria-modal="true">
+    <div class="yrow">
+      <h2 data-t="node.yard">Shipyard</h2>
+      <span class="chip num" data-t-aria="a11y.scrap"><img class="nut" id="nutYard" alt=""><span id="yardScrap">0</span></span>
+    </div>
+    <div class="yrow">
+      <span class="pips" id="yardPips" role="img"></span>
+      <button class="buy" id="btnRepair" data-t-aria="a11y.repair"><svg><use href="#i-wrench"/></svg><span id="repairN"></span></button>
+    </div>
+    <div id="yardSlots" style="display: contents"></div>
+    <div id="yardStock" style="display: contents"></div>
+    <div class="acts">
+      <button class="ob" id="btnReroll" data-t-aria="a11y.reroll"><svg><use href="#i-again"/></svg></button>
+      <button class="cta" id="btnBoss" data-t-aria="a11y.go"><svg><use href="#i-play"/></svg></button>
+      <button class="ob" id="btnYardHome" data-t-aria="kit.home"><svg><use href="#i-home"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<section id="pause" class="screen tint" hidden>
+  <div class="card" role="dialog" aria-modal="true">
+    <button class="cta" id="btnResume" data-t-aria="kit.resume"><svg><use href="#i-play"/></svg></button>
+    <div class="acts">
+      <button class="ob" id="btnHome" data-t-aria="kit.home"><svg><use href="#i-home"/></svg></button>
+      <button class="ob" id="btnPauseSet" data-t-aria="kit.settings"><svg><use href="#i-gear"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="screen tint" hidden>
+  <div class="card" role="dialog" aria-modal="true">
+    <div class="big" id="overTitle"></div>
+    <div class="row">
+      <span class="chip num" id="overSector"></span>
+      <span class="chip num" data-t-aria="a11y.wins"><svg><use href="#i-trophy"/></svg><span id="overWins">0</span></span>
+    </div>
+    <div class="shiprow" id="overShip"></div>
+    <button class="cta" id="btnOverAgain" data-t-aria="a11y.newrun"><svg><use href="#i-again"/></svg></button>
+    <div class="acts">
+      <button class="ob" id="btnOverHome" data-t-aria="kit.home"><svg><use href="#i-home"/></svg></button>
+    </div>
+  </div>
+</section>
+<script type="module" src="client.js"></script>
+</body>
+</html>
