@@ -66,7 +66,7 @@ export const ENEMIES = {
     },
     after(f, e) { if (e.p % 3 === 0 && count(f, 'gnat') < 4) for (const d of [-1, 1]) if (e.lane + d >= 0 && e.lane + d < LANES) f.spawn('gnat', e.lane + d, e.row - 1); } },
   // the boss: a core that nothing hurts while its turrets stand; then it fires every turn, odd lanes and even in turn
-  core: { hp: 28, cost: 0, scrap: 15, big: true, boss: true,
+  core: { hp: 32, cost: 0, scrap: 15, big: true, boss: true,
     init(f, e) { e.armor = true; e.cd = 2; e.p = 0; },
     plan(f, e) {
       let turrets = 0;

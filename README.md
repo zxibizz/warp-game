@@ -61,7 +61,7 @@ In the address: `?seed=N` — the run's seed; `?bot` or `?bot=mid|novice` — th
 slot's level after the dot); `?perf` — the strip of frame times.
 
 The numbers of the modules are in `TUNE` (`modules.js`), of the enemies in `enemies.js`, the prices in `run.js`. They
-were set with the bot, not by a person: of twelve runs the exact bot wins ten, the one that misjudges a little eight,
+were set with the bot, not by a person: of twelve runs the exact bot wins ten, the one that misjudges a little seven,
 the one that misjudges a lot five; a run is about 120 turns.
 
 ## Release

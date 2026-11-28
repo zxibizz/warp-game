@@ -41,7 +41,7 @@ export const ENCOUNTERS = {
   // Waves by the clock, every second turn, whether the last one is beaten or not: whoever only dodges is soon under
   // more guns than there are lanes. The pace is the ship's own: about as much hull arrives a turn as it can shoot.
   fleet: {
-    init(f) { f.enc = { i: 1, since: 0, waves: 3, budget: 7 + 1.5 * f.depth }; wave(f, f.enc.budget); },
+    init(f) { f.enc = { i: 1, since: 0, waves: 3, budget: 8 + 1.7 * f.depth }; wave(f, f.enc.budget); },
     update(f) {
       const c = f.enc;
       c.since++;
@@ -109,8 +109,8 @@ export const ENCOUNTERS = {
   },
   // one strong ship; escorts come every fourth turn
   elite: {
-    init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 3 + 0.8 * f.depth); },
-    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 3 + 0.8 * f.depth); },
+    init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 4 + f.depth); },
+    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 4 + f.depth); },
     done: (f) => !f.boss(),
     progress: (f) => { const b = f.boss(); return b ? 1 - b.hp / b.hpMax : 1; },
   },
