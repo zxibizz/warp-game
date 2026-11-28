@@ -1,115 +1,60 @@
-// Drawing a fight: space behind (three layers of faint stars), the five lanes, the lines of fire being lit, scrap,
-// the enemies (a ring closes on one about to fire), the shots, the ship, and a strip under the field where the finger
-// steers. What is behind is dim and small; what can hurt is one bright coral with a white core. No shaking of the
-// screen: on a phone it reads as lag.
-import { LANES, ROWS } from './base.js';
-import { ENEMIES } from './enemies.js';
+// Drawing a fight: space behind (faint stars drifting slowly), the enemy's ship at the top facing down, the player's
+// at the bottom facing up. Each ship shows its four rooms with their power cells (lit — powered, dim — whole but
+// unpowered, coral — broken; blue while ionized), its shield as layers of light around it, its weapons with the
+// ring of their charge. Shots fly from a weapon to the room they were aimed at; a layer that stops one ripples.
+// Calm on purpose: no shaking, no flashes over the whole screen except a soft glow at the edges for a hit on the own
+// hull.
+import { ROOMS } from './base.js';
+import { ROOM_GLYPH, modulePicture } from './art.js';
 
 const TAU = Math.PI * 2;
-const INK = '#0d1630', HOT = '#ff6a55', GOLD = '#ffcf4a', SHOT = '#8fdcff';
+const INK = '#0d1630', HOT = '#ff6a55', GOLD = '#ffcf4a', ION = '#7fd7ff', LIT = '#a6f06e';
 const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
-const SHIELD_COLOR = { accu: '#6fc3ff', mirror: '#e9f1ff', nova: '#ffb347' };
-const FLAME = { dash: '#7fe3ff', chrono: '#c9a0ff', ram: '#ffb347' };
-
+// where the rooms are on a ship, in the ship's own units (x across, y towards the other ship)
+export const ROOM_X = { shield: -2.1, weapons: -0.7, reactor: 0.7, engine: 2.1 };
+const ROOM_Y = -0.1, ROOM_R = 0.56;
+// how each kind of ship looks: its colour and width
+const LOOK = {
+  me: { col: '#e9f0ff', trim: '#3d8be0', w: 1 },
+  dummy: { col: '#8f8a9e', trim: '#5b6178', w: 0.9 },
+  scout: { col: '#ff9ac8', trim: '#c2508a', w: 0.86 },
+  gunship: { col: '#b99cff', trim: '#7454d8', w: 0.96 },
+  raider: { col: '#ffb27a', trim: '#d06a2a', w: 0.94 },
+  ionizer: { col: '#8fd8ff', trim: '#2f8fd0', w: 0.94 },
+  fortress: { col: '#b8bccb', trim: '#6b7088', w: 1.06 },
+  beamer: { col: '#ffe08a', trim: '#c9a020', w: 0.98 },
+  flakker: { col: '#9fe8b8', trim: '#3aa868', w: 1.02 },
+  flagship: { col: '#d79bff', trim: '#8a3fd0', w: 1.16 },
+};
+const HULL_PTS = [-3.2, -0.6, -2.9, 0.5, -1.6, 0.95, -0.6, 1.05, 0, 1.6, 0.6, 1.05, 1.6, 0.95, 2.9, 0.5, 3.2, -0.6, 2.4, -1.05, -2.4, -1.05];
 function poly(ctx, pts) {
   ctx.beginPath();
   for (let i = 0; i < pts.length; i += 2) ctx[i ? 'lineTo' : 'moveTo'](pts[i], pts[i + 1]);
   ctx.closePath();
 }
-const paint = (ctx, color, w = 0.07) => { ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = w; ctx.strokeStyle = INK; ctx.stroke(); };
-
-// The ship, nose up, about a unit wide, at the origin of a y-up transform. look: { weapon, engine, shield, lvl… }
-export function drawShip(ctx, look, t, { flame = 1, ghost = false } = {}) {
-  const fl = FLAME[look.engine] || FLAME.dash, k = 0.75 + 0.25 * Math.sin(t * 40);
-  ctx.globalAlpha = ghost ? 0.45 : 1;
-  for (const x of look.engine === 'ram' ? [0] : [-0.16, 0.16]) {   // the engine's flame
-    const w = look.engine === 'ram' ? 0.2 : 0.09;
-    poly(ctx, [x - w, -0.3, x + w, -0.3, x, -0.3 - (0.35 + 0.2 * k) * flame * (look.engine === 'ram' ? 1.3 : 1)]);
-    ctx.fillStyle = fl; ctx.fill();
-  }
-  poly(ctx, [0, 0.56, 0.2, 0.05, 0.47, -0.36, 0.17, -0.24, 0, -0.32, -0.17, -0.24, -0.47, -0.36, -0.2, 0.05]);
-  paint(ctx, '#eef4ff');
-  ctx.beginPath(); ctx.ellipse(0, 0.08, 0.09, 0.16, 0, 0, TAU); ctx.fillStyle = '#3d8be0'; ctx.fill();
-  if (look.weapon === 'beam') { ctx.beginPath(); ctx.arc(0, 0.5, 0.11, 0, TAU); paint(ctx, '#ffe9a8', 0.05); }
-  else if (look.weapon === 'missiles') for (const x of [-0.36, 0.36]) { ctx.beginPath(); ctx.roundRect(x - 0.07, -0.3, 0.14, 0.34, 0.06); paint(ctx, '#ff9d7a', 0.05); }
-  else for (const x of look.weaponLvl >= 2 ? [-0.24, 0.24] : [0]) { ctx.beginPath(); ctx.roundRect(x - 0.05, x ? 0 : 0.36, 0.1, 0.32, 0.04); paint(ctx, '#ff9d7a', 0.05); }
-  ctx.globalAlpha = 1;
+const imgs = new Map();
+function modImg(id) {
+  if (!imgs.has(id)) { const im = new Image(); im.src = modulePicture(id, 96); imgs.set(id, im); }
+  return imgs.get(id);
 }
 
-const DRAW = {
-  gnat(ctx) { poly(ctx, [0, -0.36, 0.3, 0.26, 0, 0.1, -0.3, 0.26]); paint(ctx, '#ff7ab0'); },
-  gunner(ctx) { ctx.beginPath(); ctx.roundRect(-0.07, -0.56, 0.14, 0.3, 0.04); paint(ctx, '#8d6be8'); ctx.beginPath(); ctx.arc(0, 0, 0.4, 0, TAU); paint(ctx, '#b99cff'); ctx.beginPath(); ctx.arc(0, 0.04, 0.15, 0, TAU); ctx.fillStyle = INK; ctx.fill(); },
-  fan(ctx) { poly(ctx, [-0.56, 0.2, -0.3, -0.34, 0, -0.44, 0.3, -0.34, 0.56, 0.2, 0, 0.36]); paint(ctx, '#ff8fd0'); for (const x of [-0.28, 0, 0.28]) { ctx.beginPath(); ctx.arc(x, -0.2, 0.08, 0, TAU); ctx.fillStyle = INK; ctx.fill(); } },
-  kamikaze(ctx, e, t) { poly(ctx, [0, -0.46, 0.22, 0.0, 0.34, 0.34, 0, 0.18, -0.34, 0.34, -0.22, 0.0]); paint(ctx, e.arm && Math.sin(t * 30) > 0 ? '#fff' : '#ff8b4a'); },
-  shielder(ctx, e) {
-    poly(ctx, [0, -0.46, 0.44, -0.22, 0.44, 0.24, 0, 0.46, -0.44, 0.24, -0.44, -0.22]); paint(ctx, '#7fb2d9');
-    if (!e.guard) return;
-    ctx.beginPath(); ctx.arc(0, 0, 0.72, Math.PI * 1.15, Math.PI * 1.85); ctx.lineWidth = 0.13; ctx.strokeStyle = '#b8f1ff'; ctx.stroke();
-  },
-  miner(ctx) { ctx.beginPath(); ctx.roundRect(-0.46, -0.3, 0.92, 0.6, 0.12); paint(ctx, '#e8c46a'); ctx.fillStyle = INK; for (const x of [-0.24, 0, 0.24]) ctx.fillRect(x - 0.05, -0.3, 0.1, 0.6); },
-  emine(ctx, e, t) {
-    ctx.lineWidth = 0.08; ctx.strokeStyle = INK; ctx.beginPath();
-    for (let i = 0; i < 6; i++) { const a = (i * TAU) / 6 + e.ph; ctx.moveTo(Math.cos(a) * 0.2, Math.sin(a) * 0.2); ctx.lineTo(Math.cos(a) * 0.4, Math.sin(a) * 0.4); }
-    ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, 0.24, 0, TAU); paint(ctx, '#5b6178');
-    ctx.beginPath(); ctx.arc(0, 0, 0.09, 0, TAU); ctx.fillStyle = Math.sin(t * 9 + e.ph) > 0 ? HOT : '#7a2a22'; ctx.fill();
-  },
-  sniper(ctx) { poly(ctx, [0, -0.6, 0.16, -0.1, 0.4, 0.3, 0, 0.2, -0.4, 0.3, -0.16, -0.1]); paint(ctx, '#d0b3ff'); ctx.beginPath(); ctx.arc(0, -0.34, 0.08, 0, TAU); ctx.fillStyle = HOT; ctx.fill(); },
-  carrier(ctx) {
-    ctx.beginPath(); ctx.roundRect(-1.3, -0.62, 2.6, 1.24, 0.3); paint(ctx, '#9a7fe0', 0.09);
-    ctx.fillStyle = INK; for (const x of [-0.85, 0.85]) { ctx.beginPath(); ctx.roundRect(x - 0.24, -0.62, 0.48, 0.34, 0.08); ctx.fill(); }
-    ctx.beginPath(); ctx.roundRect(-0.4, -0.1, 0.8, 0.4, 0.12); paint(ctx, '#cbb8ff', 0.06);
-  },
-  rock(ctx, e) {
-    ctx.rotate(e.t * e.spin + e.ph);
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) { const a = (i * TAU) / 8, r = e.r * (0.8 + 0.3 * hash(e.ph * 31 + i)); ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
-    ctx.closePath(); paint(ctx, e.ore ? '#b9a27a' : '#8f8a9e', 0.07);
-    if (!e.ore) return;
-    ctx.fillStyle = GOLD;
-    for (let i = 0; i < 3; i++) { const a = hash(e.ph + i) * TAU, r = e.r * 0.45; ctx.beginPath(); ctx.arc(Math.cos(a) * r, Math.sin(a) * r, e.r * 0.16, 0, TAU); ctx.fill(); }
-  },
-  wreck(ctx, e) {
-    ctx.rotate(Math.sin(e.t * 0.6 + e.ph) * 0.25);
-    ctx.beginPath(); ctx.roundRect(-0.5, -0.4, 1, 0.8, 0.1); paint(ctx, GOLD, 0.08);
-    ctx.fillStyle = INK; ctx.fillRect(-0.5, -0.06, 1, 0.12); ctx.beginPath(); ctx.roundRect(-0.12, -0.14, 0.24, 0.28, 0.05); ctx.fill();
-  },
-  ace(ctx) {
-    poly(ctx, [0, -0.9, 0.3, -0.2, 0.95, 0.1, 0.8, 0.55, 0.25, 0.4, 0, 0.7, -0.25, 0.4, -0.8, 0.55, -0.95, 0.1, -0.3, -0.2]); paint(ctx, '#ff5c6c', 0.09);
-    poly(ctx, [0, -0.5, 0.16, 0.1, 0, 0.3, -0.16, 0.1]); ctx.fillStyle = GOLD; ctx.fill();
-  },
-  core(ctx, e, t) {
-    poly(ctx, [-4.1, 1.3, -3.6, -0.5, -1.6, -1.0, 1.6, -1.0, 3.6, -0.5, 4.1, 1.3]); paint(ctx, '#5a4a8a', 0.1);   // the hull behind the turrets
-    ctx.beginPath(); ctx.arc(0, 0, 1.25, 0, TAU); paint(ctx, e.armor ? '#7d74a8' : '#c46bff', 0.1);
-    ctx.beginPath(); ctx.arc(0, 0, 0.55 + (e.armor ? 0 : 0.08 * Math.sin(t * 6)), 0, TAU); ctx.fillStyle = e.armor ? '#4a4370' : HOT; ctx.fill();
-    if (!e.armor) return;
-    ctx.beginPath(); ctx.arc(0, 0, 1.45, 0, TAU); ctx.setLineDash([0.3, 0.2]); ctx.lineWidth = 0.09; ctx.strokeStyle = '#b8f1ff'; ctx.stroke(); ctx.setLineDash([]);
-  },
-  turret(ctx) { ctx.beginPath(); ctx.roundRect(-0.1, -0.7, 0.2, 0.5, 0.05); paint(ctx, '#8d6be8'); ctx.beginPath(); ctx.arc(0, 0, 0.46, 0, TAU); paint(ctx, '#e09cff'); },
-  lturret(ctx) { ctx.beginPath(); ctx.arc(0, 0, 0.48, 0, TAU); paint(ctx, '#ffd0a8'); ctx.beginPath(); ctx.arc(0, -0.1, 0.2, 0, TAU); ctx.fillStyle = HOT; ctx.fill(); },
-};
-
-// how big a kind is drawn, in lanes (the pictures above are drawn about a unit wide)
-const SCALE = { fan: 0.75, shielder: 0.85, miner: 0.8, sniper: 0.8, carrier: 0.36, wreck: 0.75, ace: 0.5, core: 0.52, turret: 0.85, lturret: 0.85 };
-
 export function createView() {
-  let cell = 1, ox = 0, bottom = 0, strip = 0, Hp = 0, Wp = 0, dpr = 1, back = null, stars = [], flash = 0, shipX = 2;
-  const laneOf = new Map();   // where an enemy is drawn across the lanes, by id: it glides to its lane
+  let Hp = 0, Wp = 0, dpr = 1, u = 1, back = null, stars = [], flash = 0;
+  let pos = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
   const parts = [], rings = [], texts = [];
-  const X = (lane) => ox + (lane + 0.5) * cell, Y = (row) => bottom - (row + 0.5) * cell;
-  const at = (ctx, lane, row, k = 1) => ctx.setTransform(cell * k, 0, 0, -cell * k, X(lane), Y(row));   // y up, a unit is a lane
+  let words = { miss: 'miss' }, endFx = null;
 
-  // The field: LANES lanes across the screen, ROWS rows up from the button at the bottom. Space behind is drawn once.
-  function layout(c, win) {
+  // The field between the bar at the top and the panel at the bottom (panel: its height in CSS px)
+  function layout(c, win, panel = 0) {
     Wp = c.W; Hp = c.H; dpr = c.dpr;
-    const top = (win.insets.t + 104) * dpr, low = (win.insets.b + 96) * dpr;
-    cell = Math.min(Wp / LANES, (Hp - top - low) / ROWS);
-    ox = (Wp - cell * LANES) / 2; bottom = Hp - low; strip = bottom + 52 * dpr;
+    const top = (win.insets.t + 60) * dpr, bottom = Hp - (panel + 6) * dpr, h = Math.max(100, bottom - top);
+    u = Math.min(Wp / 7.6, h / 9.2);
+    pos = [{ x: Wp / 2, y: top + h * 0.74 }, { x: Wp / 2, y: top + h * 0.25 }];
     back = document.createElement('canvas'); back.width = Wp; back.height = Hp;
     const b = back.getContext('2d'), g = b.createLinearGradient(0, 0, 0, Hp);
-    g.addColorStop(0, '#070a1c'); g.addColorStop(1, '#131a3a');
+    g.addColorStop(0, '#070a1c'); g.addColorStop(1, '#121833');
     b.fillStyle = g; b.fillRect(0, 0, Wp, Hp);
-    for (const [cx, cy, r, col] of [[0.2, 0.25, 0.7, 'rgba(110, 70, 190, .22)'], [0.85, 0.7, 0.8, 'rgba(40, 110, 190, .2)']]) {
+    for (const [cx, cy, r, col] of [[0.18, 0.3, 0.7, 'rgba(110, 70, 190, .2)'], [0.86, 0.66, 0.8, 'rgba(40, 110, 190, .18)']]) {
       const rg = b.createRadialGradient(Wp * cx, Hp * cy, 0, Wp * cx, Hp * cy, Hp * r * 0.6);
       rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)');
       b.fillStyle = rg; b.fillRect(0, 0, Wp, Hp);
@@ -126,161 +71,196 @@ export function createView() {
       return cv;
     });
   }
-  // the lane under a point of the screen (CSS px): the nearest one
-  const laneAt = (x) => Math.max(0, Math.min(LANES - 1, Math.floor((x * dpr - ox) / cell)));
-  // where a place of the field is on the screen, CSS px (for the checks)
-  const spot = (lane, row) => [X(lane) / dpr, Y(row) / dpr];
-  function clear() { laneOf.clear(); parts.length = rings.length = texts.length = 0; flash = 0; shipX = 2; }
-  function spark(lane, row, n, color, speed = 2, r = 0.05) {
+  // a point of a ship (its own units) on the screen, device px
+  const P = (side, x, y) => [pos[side].x + x * u, pos[side].y - (side === 0 ? 1 : -1) * y * u];
+  const roomP = (side, room) => P(side, ROOM_X[room], ROOM_Y);
+  const mountP = (side, i, n) => P(side, (i - (n - 1) / 2) * 1.5, 1.05);
+  // the enemy's room under a point of the screen (CSS px), or null
+  function roomAt(x, y) {
+    x *= dpr; y *= dpr;
+    let best = null, bd = (ROOM_R * 1.5 * u) ** 2;
+    for (const r of ROOMS) { const [rx, ry] = roomP(1, r), d = (rx - x) ** 2 + (ry - y) ** 2; if (d < bd) { bd = d; best = r; } }
+    return best;
+  }
+  // where a room is on the screen, CSS px (for the checks)
+  const spot = (side, room) => { const [x, y] = roomP(side, room); return [x / dpr, y / dpr]; };
+  function clear() { parts.length = rings.length = texts.length = 0; flash = 0; endFx = null; }
+  function setWords(w) { words = { ...words, ...w }; }
+  function spark(x, y, n, color, speed = 2, r = 0.05) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * TAU, v = speed * (0.3 + Math.random() * 0.7);
-      parts.push({ x: lane, y: row, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.25 + Math.random() * 0.3, color, r: r * (0.6 + Math.random() * 0.8) });
+      parts.push({ x, y, vx: Math.cos(a) * v * u, vy: Math.sin(a) * v * u, life: 0, max: 0.3 + Math.random() * 0.35, color, r: r * u * (0.6 + Math.random() * 0.8) });
     }
-    if (parts.length > 200) parts.splice(0, parts.length - 200);
+    if (parts.length > 260) parts.splice(0, parts.length - 260);
   }
-  const ring = (lane, row, r, color, max = 0.35, w = 0.07) => { rings.push({ x: lane, y: row, r, color, life: 0, max, w }); if (rings.length > 30) rings.shift(); };
-  const text = (lane, row, s, color) => { texts.push({ x: lane, y: row, s, color, life: 0, max: 0.8 }); if (texts.length > 20) texts.shift(); };
+  const ring = (x, y, r, color, max = 0.4, w = 0.07) => { rings.push({ x, y, r: r * u, color, life: 0, max, w: w * u }); if (rings.length > 40) rings.shift(); };
+  const text = (x, y, s, color) => { texts.push({ x, y, s, color, life: 0, max: 0.9 }); if (texts.length > 20) texts.shift(); };
+  // where a shot coming from `from` meets the shield of `side`: the edge of the bubble on the way
+  function bubbleHit(side, from) {
+    const [tx, ty] = roomP(side, 'weapons'), fy = pos[from]?.y ?? ty - 3 * u;
+    return [tx + (Math.random() - 0.5) * u, pos[side].y + Math.sign(fy - pos[side].y || -1) * 2.05 * u];
+  }
   function onEvent(e) {
-    const t = e.type;
-    if (t === 'ehit') spark(e.lane, e.y - 0.3, 2, '#ffffff', 2, 0.04);
-    else if (t === 'block') spark(e.lane, e.y - 0.35, 2, '#b8f1ff', 2, 0.04);
-    else if (t === 'kill') { spark(e.lane, e.y, 8 + Math.round(e.r * 8), e.k === 'rock' ? '#a8a4b5' : '#ffb38a', 2.5 + e.r * 2, 0.07); ring(e.lane, e.y, 0.5 + e.r * 0.6, '#ffffff', 0.3); }
-    else if (t === 'boom') { ring(e.lane, e.y, 1.1, e.k === 'emine' ? HOT : '#ffe9a8', 0.4, 0.12); spark(e.lane, e.y, 8, '#ffd9a0', 3, 0.06); }
-    else if (t === 'shield') { ring(e.lane, 0, 0.7, SHIELD_COLOR[e.k], 0.35, 0.09); spark(e.lane, 0, 8, SHIELD_COLOR[e.k], 2.5); }
-    else if (t === 'hull') { spark(e.lane, 0, 16, HOT, 3.5, 0.07); ring(e.lane, 0, 0.9, HOT, 0.4, 0.12); flash = 1; }
-    else if (t === 'nova') ring(e.lane, 0, ROWS, '#ffb347', 0.6, 0.2);
-    else if (t === 'pd') { ring(e.lane, e.y, 0.3, '#d9c8ff', 0.25, 0.06); spark(e.lane, e.y, 3, '#d9c8ff', 1.5, 0.04); }
-    else if (t === 'pick') { spark(e.lane, 0.3, 4, GOLD, 1.5, 0.05); text(e.lane, 0.7, '+' + e.v, GOLD); }
-    else if (t === 'act') ring(e.lane, 0, 0.8, FLAME[e.k], 0.35, 0.08);
-    else if (t === 'charged') ring(e.lane, 0, 0.6, '#6fc3ff', 0.3, 0.04);
-    else if (t === 'open') ring(e.lane, e.y, 1.6, '#b8f1ff', 0.6, 0.12);
-    else if (t === 'win') ring(e.lane, 0, 2, '#ffffff', 0.6);
-    else if (t === 'lose') { spark(e.lane, 0, 40, '#ffb38a', 4.5, 0.09); ring(e.lane, 0, 2, HOT, 0.7, 0.16); }
+    const t = e.type, side = e.side;
+    if (t === 'hit') {
+      const [x, y] = roomP(side, e.room);
+      spark(x, y, 8 + 3 * e.d, side ? '#ffb38a' : HOT, 3, 0.07); ring(x, y, 0.8, side ? '#fff' : HOT, 0.4, 0.1);
+      if (side === 0) flash = Math.min(1, flash + 0.5 + 0.2 * e.d);
+    } else if (t === 'block') { const [x, y] = bubbleHit(side, 1 - side); ring(x, y, 0.7, side ? '#b8f1ff' : '#6fe3c8', 0.45, 0.08); spark(x, y, 5, '#d8fbff', 2, 0.04); }
+    else if (t === 'miss') { const [x, y] = roomP(side, e.room || 'weapons'); text(x, y - 0.9 * u, words.miss, 'rgba(255,255,255,.75)'); }
+    else if (t === 'down') { const [x, y] = P(side, 0, 2.4); ring(x, y, 0.35, '#d9c8ff', 0.3, 0.06); spark(x, y, 4, '#d9c8ff', 1.5, 0.04); }
+    else if (t === 'ion' || t === 'hack') { const [x, y] = roomP(side, e.room); ring(x, y, 0.9, ION, 0.5, 0.08); spark(x, y, 6, ION, 1.5, 0.04); }
+    else if (t === 'layer') { const [x, y] = P(side, 0, 0); ring(x, y, 2.2, side ? 'rgba(184,241,255,.5)' : 'rgba(111,227,200,.5)', 0.4, 0.04); }
+    else if (t === 'mend') { const [x, y] = roomP(side, e.room); ring(x, y, 0.65, LIT, 0.35, 0.05); }
+    else if (t === 'phase') { const [x, y] = P(1, 0, 0); ring(x, y, 3, HOT, 0.7, 0.14); }
+    else if (t === 'kill') { const [x, y] = P(side, 0, 0); spark(x, y, 60, '#ffb38a', 5, 0.1); ring(x, y, 3.2, '#fff', 0.8, 0.16); endFx = { k: 'kill', side, t: 0 }; }
+    else if (t === 'jump') endFx = { k: 'jump', side: 0, t: 0 };
+    else if (t === 'boost') { const [x, y] = P(0, 0, -1.2); ring(x, y, 1.2, GOLD, 0.4, 0.08); }
+    else if (t === 'cloak') { const [x, y] = P(0, 0, 0); ring(x, y, 3, 'rgba(255,255,255,.6)', 0.6, 0.06); }
   }
 
-  // look: what the ship is made of; f: the fight, or null — only space and the ship (no ship without a look)
-  function draw(c, f, dt, { time = 0, look, idleY = 0.3 } = {}) {
+  // a ship: its hull, flames, rooms, weapons, shield. s: the ship's state, or a look (for the screens between fights)
+  function drawShip(ctx, side, s, kind, time, { sel = false, aims = null, alpha = 1, dx = 0, dy = 0 } = {}) {
+    const L = LOOK[kind] || LOOK.me, dir = side === 0 ? -1 : 1, { x: cx, y: cy } = pos[side];
+    ctx.globalAlpha = alpha;
+    ctx.setTransform(u * L.w, 0, 0, u * dir, cx + dx, cy + dy);
+    // flames at the back
+    const boost = s && s.boost > 0 ? 1.8 : 1, k = 0.75 + 0.25 * Math.sin(time * 30 + side);
+    ctx.fillStyle = side ? '#ff9a6a' : '#7fe3ff'; ctx.globalAlpha = alpha * 0.75;
+    for (const x of [-1.6, 1.6]) { poly(ctx, [x - 0.22, -1.0, x + 0.22, -1.0, x, -1.0 - (0.35 + 0.25 * k) * boost]); ctx.fill(); }
+    ctx.globalAlpha = alpha;
+    poly(ctx, HULL_PTS); ctx.fillStyle = L.col; ctx.fill(); ctx.lineWidth = 0.09; ctx.strokeStyle = INK; ctx.stroke();
+    poly(ctx, [-2.4, -0.85, 2.4, -0.85, 2.7, -0.4, -2.7, -0.4]); ctx.fillStyle = L.trim; ctx.globalAlpha = alpha * 0.55; ctx.fill(); ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.ellipse(0, 1.05, 0.28, 0.2, 0, 0, TAU); ctx.fillStyle = L.trim; ctx.fill();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (!s) { ctx.globalAlpha = 1; return; }
+    // the rooms
+    for (const r of ROOMS) {
+      const [x, y] = roomP(side, r), R = s.rooms[r], w = ROOM_R * u;
+      ctx.beginPath(); ctx.roundRect(x - w + dx, y - w + dy, 2 * w, 2 * w, 0.22 * u);
+      ctx.fillStyle = R.ion > 0 ? '#1b4a6b' : R.dmg > 0 ? '#4a1e2a' : 'rgba(13, 22, 48, .88)'; ctx.fill();
+      ctx.lineWidth = 0.05 * u; ctx.strokeStyle = INK; ctx.stroke();
+      if (sel) { ctx.lineWidth = 0.08 * u; ctx.strokeStyle = `rgba(255, 207, 74, ${0.55 + 0.45 * Math.sin(time * 8)})`; ctx.stroke(); }
+      ctx.save(); ctx.translate(x - w * 0.62 + dx, y - w * 0.62 + dy); ctx.scale((w * 1.24) / 100, (w * 1.24) / 100);
+      ROOM_GLYPH[r](ctx, R.dmg >= R.cap && R.cap > 0 ? HOT : R.ion > 0 ? ION : '#dfe7f5');
+      ctx.restore();
+      // its cells: lit, dim, broken
+      const used = r === 'reactor' ? s.pow.shield + s.pow.weapons + s.pow.engine : s.pow[r];
+      const n = R.cap, cw = Math.min(0.26, 1.4 / Math.max(1, n)) * u, gap = 0.05 * u, x0 = x - (n * cw + (n - 1) * gap) / 2 + dx;
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = i >= n - R.dmg ? HOT : i < used ? (R.ion > 0 ? ION : LIT) : 'rgba(255, 255, 255, .22)';
+        ctx.beginPath(); ctx.roundRect(x0 + i * (cw + gap), y + w + 0.1 * u + dy, cw, 0.16 * u, 0.05 * u); ctx.fill();
+      }
+      if (aims) {   // the player's weapons aimed at this room: a small numbered ring each
+        const at = aims.filter((a) => a.room === r);
+        at.forEach((a, j) => {
+          ctx.beginPath(); ctx.arc(x + (j - (at.length - 1) / 2) * 0.42 * u + dx, y - w - 0.24 * u + dy, 0.17 * u, 0, TAU);
+          ctx.fillStyle = a.ready ? GOLD : 'rgba(255, 207, 74, .45)'; ctx.fill(); ctx.lineWidth = 0.04 * u; ctx.strokeStyle = INK; ctx.stroke();
+          ctx.fillStyle = INK; ctx.font = `800 ${Math.round(0.22 * u)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(String(a.i + 1), x + (j - (at.length - 1) / 2) * 0.42 * u + dx, y - w - 0.23 * u + dy);
+        });
+      }
+    }
+    // the weapons at the front, a ring of their charge around each
+    s.weps.forEach((w, i) => {
+      const [x, y] = mountP(side, i, s.weps.length), r = 0.36 * u, k = w.charge / w.cd;
+      ctx.beginPath(); ctx.arc(x + dx, y + dy, r, 0, TAU); ctx.fillStyle = 'rgba(13, 22, 48, .85)'; ctx.fill();
+      const im = modImg(w.id);
+      if (im.complete) { ctx.globalAlpha = alpha * (w.pow ? 1 : 0.35); ctx.drawImage(im, x - r * 0.8 + dx, y - r * 0.8 + dy, r * 1.6, r * 1.6); ctx.globalAlpha = alpha; }
+      ctx.beginPath(); ctx.arc(x + dx, y + dy, r + 0.07 * u, -Math.PI / 2, -Math.PI / 2 + TAU * k);
+      ctx.lineWidth = 0.09 * u; ctx.strokeStyle = !w.pow ? 'rgba(255,255,255,.25)' : k >= 1 ? (side ? HOT : GOLD) : side ? '#ff9a7a' : '#bfe6ff'; ctx.stroke();
+    });
+    // the shield: a ring of light for every layer
+    for (let i = 0; i < s.layers; i++) {
+      ctx.beginPath(); ctx.ellipse(cx + dx, cy + dy, (3.75 + 0.16 * i) * u, (2.05 + 0.13 * i) * u, 0, 0, TAU);
+      ctx.lineWidth = 0.07 * u; ctx.strokeStyle = side ? `rgba(160, 225, 255, ${0.55 - 0.08 * i})` : `rgba(111, 227, 200, ${0.6 - 0.08 * i})`; ctx.stroke();
+    }
+    if (s.rooms.shield.ion > 0) { ctx.beginPath(); ctx.ellipse(cx + dx, cy + dy, 3.75 * u, 2.05 * u, 0, 0, TAU); ctx.setLineDash([0.2 * u, 0.2 * u]); ctx.lineWidth = 0.05 * u; ctx.strokeStyle = ION; ctx.stroke(); ctx.setLineDash([]); }
+    ctx.globalAlpha = 1;
+  }
+  // the hull: a bar of cells over the enemy's ship, under the player's
+  function hullBar(ctx, side, s) {
+    const n = s.hullMax, w = Math.min(5.6 * u, Wp * 0.8), cw = w / n, h = 0.2 * u;
+    const [x0, y] = [pos[side].x - w / 2, pos[side].y + (side ? -2.65 : 2.5) * u];
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = i < s.hull ? (side ? '#ff8f7a' : '#f3f6ff') : 'rgba(255, 255, 255, .14)';
+      ctx.fillRect(x0 + i * cw + (cw > 4 * dpr ? dpr / 2 : 0), y, Math.max(1, cw - (cw > 4 * dpr ? dpr : 0)), h);
+    }
+  }
+  function drawShot(ctx, f, q) {
+    if (f.t < q.born) return;
+    const k = Math.min(1, (f.t - q.born) / (q.at - q.born));
+    let [x0, y0] = q.from >= 0 ? (q.wi >= 0 ? mountP(q.from, q.wi, f.ships[q.from].weps.length) : P(q.from, 0, 1)) : [q.to ? -0.1 * Wp : 1.1 * Wp, pos[q.to].y + (q.to ? 3 : -3) * u];
+    const [x1, y1] = roomP(q.to, q.room);
+    const mine = q.from === 0;
+    if (q.k === 'beam') {
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.lineCap = 'round'; ctx.lineWidth = (0.12 + 0.06 * Math.sin(f.t * 40)) * u; ctx.strokeStyle = mine ? '#ffe9a8' : HOT; ctx.stroke();
+      ctx.lineWidth = 0.04 * u; ctx.strokeStyle = '#fff'; ctx.stroke();
+      return;
+    }
+    const bend = (q.id % 5 - 2) * 0.35 * u * Math.sin(Math.PI * k);
+    const x = x0 + (x1 - x0) * k + bend, y = y0 + (y1 - y0) * k, ang = Math.atan2(y1 - y0, x1 - x0);
+    ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), x, y);
+    if (q.k === 'laser' || q.k === 'reflect' || q.k === 'drone') {
+      const len = (q.k === 'laser' ? 0.55 : 0.36) * u;
+      ctx.fillStyle = q.k === 'reflect' ? '#fff' : mine ? '#8fdcff' : HOT; ctx.beginPath(); ctx.roundRect(-len / 2, -0.07 * u, len, 0.14 * u, 0.07 * u); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-len / 3, -0.03 * u, len * 0.66, 0.06 * u, 0.03 * u); ctx.fill();
+    } else if (q.k === 'ion') {
+      ctx.beginPath(); ctx.arc(0, 0, 0.18 * u, 0, TAU); ctx.fillStyle = 'rgba(127, 215, 255, .5)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 0.09 * u, 0, TAU); ctx.fillStyle = '#e8f8ff'; ctx.fill();
+    } else if (q.k === 'missile') {
+      ctx.fillStyle = 'rgba(255, 179, 71, .6)'; ctx.beginPath(); ctx.moveTo(-0.2 * u, 0); ctx.lineTo(-0.6 * u, -0.08 * u); ctx.lineTo(-0.6 * u, 0.08 * u); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-0.22 * u, -0.08 * u, 0.44 * u, 0.16 * u, 0.08 * u); ctx.fill(); ctx.lineWidth = 0.03 * u; ctx.strokeStyle = INK; ctx.stroke();
+    } else if (q.k === 'flak') {
+      ctx.fillStyle = mine ? '#cfe3ff' : '#ffc2b0'; ctx.beginPath(); ctx.arc(0, 0, 0.09 * u, 0, TAU); ctx.fill();
+    } else if (q.k === 'rock') {
+      ctx.rotate(f.t * 3 + q.id); ctx.beginPath();
+      for (let i = 0; i < 7; i++) { const a = (i * TAU) / 7, r = 0.28 * u * (0.8 + 0.3 * hash(q.id * 3 + i)); ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+      ctx.closePath(); ctx.fillStyle = '#8f8a9e'; ctx.fill(); ctx.lineWidth = 0.04 * u; ctx.strokeStyle = INK; ctx.stroke();
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  // f: the fight, or null — only space and the player's ship (no ship without a look). ui: { sel, held }
+  function draw(c, f, dt, { time = 0, look = null, idleY = 0.42, sel = false, held = false } = {}) {
     const ctx = c.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.drawImage(back, 0, 0);
     for (let i = 0; i < 3; i++) {
-      const off = (time * [20, 45, 90][i] * dpr) % Hp;
+      const off = (time * [4, 9, 16][i] * dpr) % Hp;
       ctx.drawImage(stars[i], 0, off); ctx.drawImage(stars[i], 0, off - Hp);
     }
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     if (!f) {
       if (!look) return;
-      ctx.setTransform(cell * 1.5, 0, 0, -cell * 1.5, Wp / 2, Hp * (1 - idleY) + Math.sin(time * 1.3) * cell * 0.08);
-      drawShip(ctx, look, time);
+      const keep = pos[0];
+      pos[0] = { x: Wp / 2, y: Hp * (1 - idleY) + Math.sin(time * 1.1) * u * 0.1 };
+      drawShip(ctx, 0, null, 'me', time);
+      pos[0] = keep;
       return;
     }
-    shipX += (f.lane - shipX) * Math.min(1, dt * 28);
-    // the lanes: faint lines between them, the ship's own a little lighter
-    const top = bottom - cell * ROWS;
-    ctx.fillStyle = 'rgba(255, 255, 255, .05)';
-    ctx.fillRect(ox + f.lane * cell, top, cell, cell * (ROWS + 0.5));
-    ctx.fillStyle = 'rgba(255, 255, 255, .1)';
-    for (let l = 0; l <= LANES; l++) ctx.fillRect(ox + l * cell - dpr / 2, top, dpr, cell * (ROWS + 0.5));
-    // the lines of fire: a lit lane first, then the strike
-    for (const b of f.beams) {
-      const x0 = ox + b.lane * cell;
-      if (b.warn > 0) {
-        const k = 1 - b.warn / b.warn0;
-        ctx.fillStyle = `rgba(255, 106, 85, ${0.1 + 0.3 * k})`; ctx.fillRect(x0, top, cell, cell * (ROWS + 0.5));
-        ctx.fillStyle = `rgba(255, 106, 85, ${0.6 + 0.4 * Math.sin(time * 30)})`;
-        ctx.fillRect(x0, top, 2 * dpr, cell * (ROWS + 0.5)); ctx.fillRect(x0 + cell - 2 * dpr, top, 2 * dpr, cell * (ROWS + 0.5));
-      } else { ctx.fillStyle = HOT; ctx.fillRect(x0 + cell * 0.12, top, cell * 0.76, cell * (ROWS + 0.5)); ctx.fillStyle = '#fff'; ctx.fillRect(x0 + cell * 0.32, top, cell * 0.36, cell * (ROWS + 0.5)); }
+    if (endFx) endFx.t += dt;
+    const me = f.me, foe = f.foe;
+    // the enemy
+    const foeGone = endFx?.k === 'kill' && endFx.side === 1;
+    if (!foeGone || endFx.t < 0.15) {
+      const aims = me.weps.map((w, i) => ({ i, room: w.tg, ready: w.pow && w.charge >= w.cd })).filter((a) => a.room);
+      const hk = me.aux.find((a) => a.id === 'hack');
+      if (hk?.tg) aims.push({ i: me.weps.length, room: hk.tg, ready: hk.cd <= 0 });
+      drawShip(ctx, 1, foe, f.foeKind, time, { sel, aims });
+      hullBar(ctx, 1, foe);
     }
-    // a chase: the dreadnought's bow under the ship
-    if (f.type === 'chase') {
-      at(ctx, 2, -1.95, 0.45);   // (below the finger's strip)
-      poly(ctx, [-4.5, -1.2, -3.4, 0.9, -1.2, 1.5, 1.2, 1.5, 3.4, 0.9, 4.5, -1.2]); paint(ctx, '#5a4a8a', 0.1);
-      ctx.fillStyle = HOT; for (const x of [-2.4, 0, 2.4]) { ctx.beginPath(); ctx.arc(x, 0.7, 0.22 + 0.04 * Math.sin(time * 8 + x), 0, TAU); ctx.fill(); }
+    // the player's ship: fades while cloaked, flies off on a jump
+    const meGone = endFx?.k === 'kill' && endFx.side === 0;
+    if (!meGone || endFx.t < 0.15) {
+      const j = endFx?.k === 'jump' ? endFx.t : 0;
+      drawShip(ctx, 0, me, 'me', time, { alpha: me.cloak > 0 ? 0.4 : Math.max(0, 1 - j * 1.2), dy: -j * j * 30 * u });
+      if (!j) hullBar(ctx, 0, me);
     }
-    // the finger's strip: a mark for each lane, the ship's lane lit
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    for (let l = 0; l < LANES; l++) {
-      ctx.fillStyle = l === f.lane ? 'rgba(127, 227, 255, .75)' : 'rgba(255, 255, 255, .16)';
-      ctx.beginPath(); ctx.roundRect(X(l) - cell * 0.3, strip - 3 * dpr, cell * 0.6, 6 * dpr, 3 * dpr); ctx.fill();
-    }
-    // scrap and the ship's mines
-    for (const p of f.drops) {
-      at(ctx, p.lane, p.y);
-      ctx.rotate(time * 3 + p.id);
-      const r = 0.1 + 0.012 * p.v;
-      poly(ctx, [r, 0, r / 2, r * 0.87, -r / 2, r * 0.87, -r, 0, -r / 2, -r * 0.87, r / 2, -r * 0.87]); paint(ctx, GOLD, 0.03);
-    }
-    for (const m of f.mines) {
-      at(ctx, m.lane, m.y);
-      ctx.beginPath(); ctx.arc(0, 0, 0.13, 0, TAU); paint(ctx, '#5aa0e8', 0.03);
-      ctx.beginPath(); ctx.arc(0, 0, 0.05, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill();
-    }
-    // the enemies, the big ones first (the smaller are drawn over them); a ship changing lanes glides
-    const seen = new Set();
-    const order = [...f.enemies].sort((a, b) => (ENEMIES[b.kind].big ? 1 : 0) - (ENEMIES[a.kind].big ? 1 : 0) || b.y - a.y);
-    for (const e of order) {
-      if (e.dead || e.gone) continue;
-      seen.add(e.id);
-      const x = laneOf.has(e.id) ? laneOf.get(e.id) + (e.lane - laneOf.get(e.id)) * Math.min(1, dt * 14) : e.lane;
-      laneOf.set(e.id, x);
-      const E = ENEMIES[e.kind], k = SCALE[e.kind] || 0.9;
-      at(ctx, x, e.y, k);
-      ctx.save();
-      DRAW[e.kind](ctx, { ...e, t: time, ph: e.id * 1.7, spin: (hash(e.id) - 0.5) * 2, r: e.big ? 0.44 : 0.3, arm: e.arm }, time);
-      ctx.restore();
-      if (e.kind === 'rock' && e.guard) { ctx.beginPath(); ctx.arc(0, 0, 0.5, 0, TAU); ctx.lineWidth = 0.05; ctx.strokeStyle = '#b8f1ff'; ctx.setLineDash([0.16, 0.12]); ctx.stroke(); ctx.setLineDash([]); }
-      if (e.flash > 0) { ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.arc(0, 0, E.big ? 1 : 0.42, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill(); ctx.globalAlpha = 1; }
-      at(ctx, x, e.y);
-      if (e.arm) {   // about to fire: a ring closing in, and a mark down its lane
-        ctx.beginPath(); ctx.arc(0, 0, 0.5 + 0.06 * Math.sin(time * 40), 0, TAU); ctx.lineWidth = 0.06; ctx.strokeStyle = HOT; ctx.stroke();
-        poly(ctx, [-0.12, -0.5, 0.12, -0.5, 0, -0.68]); ctx.fillStyle = HOT; ctx.fill();
-      }
-      if (e.hp < e.hpMax && (E.big || E.part)) {   // the big ones show their hulls
-        ctx.fillStyle = 'rgba(13, 22, 48, .75)'; ctx.fillRect(-0.4, 0.5, 0.8, 0.07);
-        ctx.fillStyle = HOT; ctx.fillRect(-0.4, 0.5, 0.8 * Math.max(0, e.hp / e.hpMax), 0.07);
-      }
-    }
-    for (const id of laneOf.keys()) if (!seen.has(id)) laneOf.delete(id);
-    // the ship's shots
-    for (const p of f.pb) {
-      at(ctx, p.x, p.y);
-      if (p.k === 'missile') { ctx.beginPath(); ctx.arc(0, 0, 0.1, 0, TAU); paint(ctx, '#fff', 0.03); ctx.beginPath(); ctx.arc(0, -0.14, 0.06, 0, TAU); ctx.fillStyle = '#ffb347'; ctx.fill(); continue; }
-      ctx.beginPath(); ctx.roundRect(-0.04, -0.16, 0.08, p.k === 'drone' ? 0.2 : 0.32, 0.04);
-      ctx.fillStyle = p.k === 'reflect' ? '#ffffff' : p.k === 'drone' ? '#d9c8ff' : SHOT; ctx.fill();
-    }
-    const w = f.weapon;
-    if (w.id === 'beam' && w.on && !f.lost) {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.beginPath(); ctx.moveTo(X(shipX), Y(0.45)); ctx.lineTo(X(shipX), Y(w.by - 0.3));
-      ctx.strokeStyle = w.blocked ? 'rgba(184, 241, 255, .5)' : '#ffe9a8'; ctx.lineWidth = (0.06 + 0.1 * w.ramp) * cell; ctx.stroke();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.03 * cell; ctx.stroke();
-    }
-    // the enemy's shots: one colour, a white core
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = HOT; ctx.beginPath();
-    for (const q of f.eb) { const x = X(q.lane), y = Y(q.y), r = 0.16 * cell; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
-    ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.beginPath();
-    for (const q of f.eb) { const x = X(q.lane), y = Y(q.y), r = 0.075 * cell; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
-    ctx.fill();
-    // the ship
-    if (!f.lost) {
-      const e = f.engine;
-      for (const a of f.aux) if (a.id === 'drones') for (const [dx, dy] of a.lvl >= 2 ? [[-0.42, 0.28], [0.42, 0.28], [0, 0.72]] : [[-0.42, 0.28], [0.42, 0.28]]) { at(ctx, shipX + dx, dy, 0.85); poly(ctx, [0, 0.16, 0.12, -0.1, -0.12, -0.1]); paint(ctx, '#d9c8ff', 0.04); }   // (a third at level 2)
-      at(ctx, shipX, 0, 0.85);
-      if (e.id === 'ram' && e.act > 0) { ctx.beginPath(); ctx.arc(0, 0.2, 0.75, Math.PI * 0.1, Math.PI * 0.9); ctx.lineWidth = 0.14; ctx.strokeStyle = '#ffb347'; ctx.stroke(); ctx.lineWidth = 0.05; ctx.strokeStyle = '#fff'; ctx.stroke(); }
-      const blink = f.inv > 0 && Math.sin(time * 50) > 0;
-      drawShip(ctx, look, time, { flame: f.winning ? 2.2 : 1, ghost: blink || (e.id === 'dash' && e.act > 0) });
-      const sh = f.shield;
-      if (sh.cells > 0) {
-        ctx.beginPath(); ctx.arc(0, 0.05, 0.6, 0, TAU);
-        ctx.strokeStyle = SHIELD_COLOR[sh.id]; ctx.globalAlpha = 0.4 + 0.3 * (sh.cells / sh.max); ctx.lineWidth = 0.04 + 0.025 * sh.cells;
-        if (sh.id === 'nova') ctx.setLineDash([0.2, 0.12]);
-        ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-      }
-    }
-    // sparks, rings, numbers
+    for (const q of f.shots) drawShot(ctx, f, q);
+    // sparks, rings, words
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
@@ -288,34 +268,33 @@ export function createView() {
       if (p.life >= p.max) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
       p.x += p.vx * dt; p.y += p.vy * dt;
       ctx.globalAlpha = 1 - p.life / p.max; ctx.fillStyle = p.color;
-      const r = p.r * cell;
-      ctx.fillRect(X(p.x) - r, Y(p.y) - r, r * 2, r * 2);
+      ctx.fillRect(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
     }
     for (let i = rings.length - 1; i >= 0; i--) {
       const r = rings[i];
       r.life += dt;
       if (r.life >= r.max) { rings.splice(i, 1); continue; }
       const k = r.life / r.max;
-      ctx.globalAlpha = 1 - k; ctx.strokeStyle = r.color; ctx.lineWidth = r.w * cell * (1 - k * 0.5);
-      ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), r.r * (0.3 + 0.7 * k) * cell, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 1 - k; ctx.strokeStyle = r.color; ctx.lineWidth = r.w * (1 - k * 0.5);
+      ctx.beginPath(); ctx.arc(r.x, r.y, r.r * (0.3 + 0.7 * k), 0, TAU); ctx.stroke();
     }
-    ctx.font = `800 ${Math.round(cell * 0.26)}px system-ui, sans-serif`;
+    ctx.font = `700 ${Math.round(u * 0.3)}px system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (let i = texts.length - 1; i >= 0; i--) {
       const t = texts[i];
       t.life += dt;
       if (t.life >= t.max) { texts.splice(i, 1); continue; }
       ctx.globalAlpha = 1 - (t.life / t.max) ** 2; ctx.fillStyle = t.color;
-      ctx.fillText(t.s, X(t.x), Y(t.y + t.life * 0.5));
+      ctx.fillText(t.s, t.x, t.y - t.life * 0.4 * u);
     }
     ctx.globalAlpha = 1;
-    if (f.slow < 1) { ctx.fillStyle = 'rgba(150, 110, 255, .13)'; ctx.fillRect(0, 0, Wp, Hp); }   // the world slowed down
-    if (flash > 0) {   // a hit on the hull: the edges of the screen glow for a moment
-      flash = Math.max(0, flash - dt * 3);
+    if (held) { ctx.fillStyle = 'rgba(10, 16, 40, .28)'; ctx.fillRect(0, 0, Wp, Hp); }
+    if (flash > 0) {   // a hit on the own hull: the edges of the screen glow for a moment
+      flash = Math.max(0, flash - dt * 2.5);
       const g = ctx.createRadialGradient(Wp / 2, Hp / 2, Hp * 0.3, Wp / 2, Hp / 2, Hp * 0.75);
-      g.addColorStop(0, 'rgba(255, 106, 85, 0)'); g.addColorStop(1, `rgba(255, 106, 85, ${0.45 * flash})`);
+      g.addColorStop(0, 'rgba(255, 106, 85, 0)'); g.addColorStop(1, `rgba(255, 106, 85, ${0.35 * flash})`);
       ctx.fillStyle = g; ctx.fillRect(0, 0, Wp, Hp);
     }
   }
-  return { layout, draw, onEvent, clear, laneAt, spot };
+  return { layout, draw, onEvent, clear, roomAt, spot, setWords };
 }

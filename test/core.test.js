@@ -1,241 +1,200 @@
 // The rules of a fight (public/core.js and what it uses): node --test test/*.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { LANES, TOP, STEP } from '../public/base.js';
-import { Fight, HULL } from '../public/core.js';
-import { MODULES, MODULE_IDS, TUNE, MAX_LVL } from '../public/modules.js';
-import { ENEMIES, POOLS } from '../public/enemies.js';
+import { STEP, ROOMS } from '../public/base.js';
+import { Fight, HULL, REPAIR, START } from '../public/core.js';
+import { MODULES, MODULE_IDS, TUNE, MAX_LVL, L } from '../public/modules.js';
+import { FOES, POOLS, foeSpec } from '../public/ships.js';
 import { FIGHT_TYPES } from '../public/encounters.js';
-import { playFight } from '../public/bot.js';
+import { playFight, makeBot } from '../public/bot.js';
 
 const run = (f, sec) => { for (let i = 0; i < Math.round(sec / STEP) && !f.over; i++) f.step(); return f; };
-// an empty field with a given ship; dummy — a target that neither moves nor fires
-const drill = (ship = {}, depth = 0) => new Fight({ seed: 1, type: 'drill', depth, ship });
-const dummy = (f, lane, y = 4) => f.spawn('wreck', lane, y, { hp: 50, hpMax: 50 });
-const quiet = (f) => { f.weapon.cd = 1e9; };   // (the weapon holds its fire)
-const state = (f) => JSON.stringify([f.t.toFixed(4), f.lane, f.hull, f.shield.cells, f.scrap, f.kills, f.enemies.map((e) => [e.kind, e.lane, e.y.toFixed(3), e.hp])]);
+// a target that never fires, with a given shield; the player's ship as given
+function drill(ship = {}, { shield = 0, engine = 0 } = {}) {
+  const f = new Fight({ seed: 1, type: 'drill', depth: 0, ship });
+  const s = f.foe;
+  s.rooms.shield.cap = s.want.shield = shield; s.rooms.engine.cap = s.want.engine = engine; s.rooms.reactor.cap = shield + engine;
+  run(f, STEP); s.layers = f.layerCap(s);
+  return f;
+}
+const charge = (f) => { for (const w of f.me.weps) w.charge = w.cd; };
+const state = (f) => JSON.stringify([f.t.toFixed(4), f.me.hull, f.foe.hull, f.me.layers, f.foe.layers, ROOMS.map((r) => [f.me.rooms[r].dmg, f.foe.rooms[r].dmg]), f.shots.length]);
 
-test('a fight is the same for the same seed and the same pilot, another for another seed; a copy goes on the same', () => {
-  const play = (seed) => state(playFight(Fight, { seed, type: 'fleet', depth: 2 }, 'mid'));
+test('a fight is the same for the same seed and the same player, another for another seed; a copy goes on the same', () => {
+  const play = (seed) => state(playFight(Fight, { seed, type: 'patrol', depth: 2 }, 'mid'));
   assert.equal(play(7), play(7));
   assert.notEqual(play(7), play(8));
-  const f = new Fight({ seed: 3, type: 'fleet', depth: 1 });
-  run(f, 3);
-  const c = f.clone();
-  run(f, 4); run(c, 4);
+  const f = new Fight({ seed: 3, type: 'asteroids', depth: 1 }), bot = makeBot('smart');
+  for (let i = 0; i < 600; i++) { bot(f); f.step(); }
+  const c = f.clone(), b2 = makeBot('smart');
+  for (let i = 0; i < 900; i++) { bot(f); f.step(); b2(c); c.step(); }
   assert.equal(state(f), state(c));
 });
 
-test('every kind of fight of the first sector is won by the ace with the starting ship, in a sane time', () => {
+test('every kind of fight of the first sector is won by the smart player with the starting ship, in a sane time', () => {
   for (const type of FIGHT_TYPES) for (const depth of [0, 2, 3]) for (const seed of [1, 2]) {
-    const r = playFight(Fight, { seed, type, depth }, 'ace').result();
+    if (type === 'elite' && depth < 2) continue;   // (the first sector's elites come only in its last column)
+    const r = playFight(Fight, { seed, type, depth }, 'smart').result();
     assert.ok(r.won, `${type} depth ${depth} seed ${seed}: lost`);
-    assert.ok(r.time > 10 && r.time < 120, `${type} depth ${depth} seed ${seed}: ${r.time.toFixed(0)} s`);
+    assert.ok(r.time > 10 && r.time < 150, `${type} depth ${depth} seed ${seed}: ${r.time.toFixed(0)} s`);
   }
 });
 
-test('a ship that never moves does not beat the first boss, whatever its weapon', () => {
-  for (const weapon of ['blaster', 'beam', 'missiles']) for (const seed of [1, 2]) {
-    const f = run(new Fight({ seed, type: 'boss', depth: 3, ship: { weapon: { id: weapon, lvl: 1 } } }), 200);
-    assert.ok(!f.won, `${weapon}, seed ${seed}: the boss is beaten standing still`);
-  }
-});
-
-test('health: a shot takes a shield cell, then hull cells; the shield comes back, the hull does not', () => {
+test('a held weapon keeps its charge and does not fire; aimed, it fires at every charge', () => {
   const f = drill();
-  const shot = () => { f.bullet(f.lane, 1.2); run(f, 0.6); };
-  shot(); shot();
-  assert.deepEqual([f.shield.cells, f.hull], [0, HULL]);
-  shot();
-  assert.deepEqual([f.shield.cells, f.hull], [0, HULL - 1]);
-  run(f, 8);
-  assert.deepEqual([f.shield.cells, f.hull], [2, HULL - 1]);
-  for (let i = 0; i < 12 && !f.lost; i++) { f.shield.cells = 0; shot(); run(f, 0.6); }
+  run(f, 12);
+  assert.ok(f.me.weps.every((w) => w.charge >= w.cd), 'charged');
+  assert.equal(f.foe.hull, FOES.dummy.hull, 'nothing fired while held');
+  f.aim(0, 'weapons');
   run(f, 2);
-  assert.ok(f.over && !f.won && f.hull === 0);
+  const after = f.foe.hull;
+  assert.equal(after, FOES.dummy.hull - L(TUNE.laser.shots, 2), 'a volley of the laser landed');
+  run(f, f.me.weps[0].cd + 1);
+  assert.ok(f.foe.hull < after, 'and it fired again at the next charge');
+  assert.ok(f.me.weps[1].charge >= f.me.weps[1].cd && f.me.weps[1].tg === null, 'the held ion still waits');
 });
 
-test('a shot hits only its own lane: a step aside in time and it passes', () => {
-  const f = drill();
-  f.bullet(3, 1.2);
-  run(f, 1);
-  assert.equal(f.hits, 0, 'a shot down the next lane');
-  f.bullet(2, 2);
-  run(f, 0.1);
-  assert.ok(f.go(1));
-  run(f, 1);
-  assert.equal(f.hits, 0, 'stepped out of the lane');
-  const g = drill();
-  assert.ok(g.go(1) && g.go(1) && !g.go(1), 'not off the field');
+test('a shield layer stops one shot and comes back: one by one the shots do nothing, a volley breaks through', () => {
+  const ship = { weapons: [{ id: 'laser', lvl: 1 }, { id: 'laser', lvl: 1 }] };
+  // one laser of two shots against two layers: nothing gets through, and the layers come back
+  const a = drill(ship, { shield: 2 });
+  charge(a); a.aim(0, 'weapons');
+  run(a, 1.2); a.aim(0, null);
+  assert.equal(a.foe.hull, FOES.dummy.hull);
+  run(a, 5);
+  assert.equal(a.foe.layers, 2, 'the layers came back');
+  // both lasers together: four shots against two layers — two hits
+  const b = drill(ship, { shield: 2 });
+  charge(b); b.aim(0, 'reactor'); b.aim(1, 'reactor');
+  run(b, 1.5); b.aim(0, null); b.aim(1, null);
+  assert.equal(b.foe.hull, FOES.dummy.hull - 2);
+  assert.equal(b.foe.rooms.reactor.dmg, 2, 'the room hit is broken');
 });
 
-test('modules: every one has a slot, numbers, and a level 2 that differs from level 1', () => {
+test('missiles fly through shields and cost a missile; the ion takes a layer and stops the shield; the beam is weakened by layers', () => {
+  const m = drill({ weapons: [{ id: 'missile', lvl: 1 }], missiles: 1 }, { shield: 3 });
+  charge(m); m.aim(0, 'engine');
+  run(m, 2);
+  assert.equal(m.foe.hull, FOES.dummy.hull - L(TUNE.missile.dmg, 1));
+  assert.equal(m.me.ammo, 0);
+  run(m, 15);
+  assert.equal(m.foe.hull, FOES.dummy.hull - L(TUNE.missile.dmg, 1), 'no missiles, no shot');
+  const i = drill({ weapons: [{ id: 'ion', lvl: 1 }] }, { shield: 2 });
+  charge(i); i.aim(0, 'shield');
+  run(i, 1.0); i.aim(0, null);
+  assert.equal(i.foe.layers, 1);
+  assert.ok(i.foe.rooms.shield.ion > 0, 'the shield stopped');
+  run(i, L(TUNE.ion.ion, 1) - 0.2);
+  assert.equal(i.foe.layers, 1, 'no recharge while ionized');
+  run(i, 3);
+  assert.equal(i.foe.layers, 2);
+  const b = drill({ weapons: [{ id: 'beam', lvl: 1 }] }, { shield: 1 });
+  charge(b); b.aim(0, 'weapons');
+  run(b, 0.5); b.aim(0, null);
+  assert.equal(b.foe.hull, FOES.dummy.hull - (L(TUNE.beam.power, 1) - 1));
+  assert.equal(b.foe.layers, 1, 'the beam takes no layer down');
+});
+
+test('an ion through no shield stops the room it hits: stopped weapons do not charge', () => {
+  const f = new Fight({ seed: 2, type: 'patrol', depth: 0, ship: { weapons: [{ id: 'ion', lvl: 1 }] } });
+  f.foe.layers = 0; f.foe.rooms.shield.cap = 0; f.foe.want.shield = 0;
+  for (const w of f.foe.weps) w.charge = 1;
+  charge(f); f.aim(0, 'weapons');
+  run(f, 1.0); f.aim(0, null);
+  assert.ok(f.foe.rooms.weapons.ion > 0);
+  const c = f.foe.weps.map((w) => w.charge);
+  run(f, 0.5);
+  assert.deepEqual(f.foe.weps.map((w) => w.charge), c);
+});
+
+test('power: the reactor is shared out; a wish beyond it is refused; a broken room holds less and mends by itself', () => {
+  const f = drill({ engine: { id: 'thrusters', lvl: 2 } });
+  const me = f.me;
+  assert.equal(me.rooms.reactor.cap, START.reactor);
+  assert.deepEqual([me.pow.shield, me.pow.weapons, me.pow.engine], [2, 2, 1], 'what does not fit is off from the start');
+  assert.ok(!f.power('engine', 1), 'the reactor is full');
+  assert.ok(f.power('shield', -1) && f.power('engine', 1));
+  assert.deepEqual([me.pow.shield, me.pow.engine], [1, 2]);
+  run(f, STEP); assert.equal(me.layers, 1, 'a layer less');
+  assert.ok(f.toggle(1) && f.power('shield', 1), 'a weapon off gives its power back');
+  assert.ok(!me.weps[1].pow);
+  assert.ok(!f.toggle(1), 'no free cell to turn it back on');
+  assert.ok(f.power('engine', -1) && f.toggle(1));
+  // a hit on the reactor: the engine loses its power first, then the weapons; the shield keeps it
+  me.rooms.reactor.dmg = 2; f.step();
+  assert.deepEqual([me.pow.shield, me.pow.weapons, me.pow.engine], [2, 1, 0]);
+  run(f, REPAIR * 2 + 0.2);
+  assert.equal(me.rooms.reactor.dmg, 0, 'mended');
+  assert.deepEqual([me.pow.shield, me.pow.weapons, me.pow.engine], [2, 2, 1], 'and the power is back where it was wanted');
+  // a reactor too small for everything: the engine keeps a cell (the jump drive must charge), the weapons theirs,
+  // the shield gets the rest
+  const g = drill({ shield: { id: 'barrier', lvl: 2 } });
+  assert.deepEqual([g.me.pow.shield, g.me.pow.weapons, g.me.pow.engine], [2, 2, 1]);
+});
+
+test('the engine makes shots miss; the cloak lets nothing hit; the afterburner most', () => {
+  const tries = (eng, press) => {
+    let hits = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const f = new Fight({ seed, type: 'drill', depth: 0, ship: { engine: eng, aux: [{ id: 'cloak', lvl: 1 }], reactor: 8 } });
+      f.me.layers = 0; f.me.rooms.shield.cap = 0; f.me.want.shield = 0;
+      if (press) f.press(press);
+      f.shoot(1, 0, 'laser', 'weapons', { dmg: 1 });
+      run(f, 1.2);
+      hits += HULL - f.me.hull;
+    }
+    return hits;
+  };
+  const plain = tries({ id: 'thrusters', lvl: 1 }), fast = tries({ id: 'thrusters', lvl: 3 });
+  assert.ok(plain > fast, `${plain} hits at one cell of the engine, ${fast} at three`);
+  assert.equal(tries({ id: 'thrusters', lvl: 1 }, 'cloak'), 0);
+  assert.ok(tries({ id: 'afterburner', lvl: 1 }, 'afterburner') < 15);
+});
+
+test('the jump drive charges with the engine and ends the fight: a chase is won by it, elsewhere it is a retreat; no jump from a boss', () => {
+  const c = new Fight({ seed: 1, type: 'chase', depth: 0 });
+  assert.ok(!c.jump());
+  c.me.jump = 1;
+  assert.ok(c.jump());
+  run(c, 2);
+  assert.ok(c.over && c.won && c.fled && c.result().scrap > 0);
+  const p = new Fight({ seed: 1, type: 'patrol', depth: 0 });
+  p.me.jump = 1; p.jump(); run(p, 2);
+  const r = p.result();
+  assert.ok(r.fled && !r.won && r.scrap === 0);
+  const b = new Fight({ seed: 1, type: 'boss', depth: 3 });
+  run(b, 60);
+  assert.ok(b.me.jump === 0 && !b.canJump());
+  const fast = new Fight({ seed: 1, type: 'patrol', depth: 0, ship: { engine: { id: 'warpcore', lvl: 1 } } }), slow = new Fight({ seed: 1, type: 'patrol', depth: 0 });
+  run(fast, 10); run(slow, 10);
+  assert.ok(fast.me.jump > slow.me.jump * 1.5);
+});
+
+test('the boss brings more weapons online as its hull goes down', () => {
+  const f = new Fight({ seed: 1, type: 'boss', depth: 3 });
+  const n = f.foe.weps.length;
+  f.foe.hull = Math.floor(f.foe.hullMax * 0.6); f.step();
+  assert.equal(f.foe.weps.length, n + 1);
+  f.foe.hull = Math.floor(f.foe.hullMax * 0.3); f.step();
+  assert.equal(f.foe.weps.length, n + 2);
+  assert.ok(f.foe.rooms.shield.cap > FOES.flagship.shield);
+});
+
+test('modules: every one has a slot and numbers; a weapon has a cost and a charge; levels change something', () => {
   for (const id of MODULE_IDS) {
     assert.ok(['weapon', 'engine', 'shield', 'aux'].includes(MODULES[id].slot), id);
-    assert.ok(Object.values(TUNE[id]).some((v) => Array.isArray(v) && v.length === MAX_LVL && v[0] !== v[1]), `${id}: level 2 changes nothing`);
+    assert.ok(TUNE[id], id);
+    if (MODULES[id].slot === 'weapon') assert.ok(TUNE[id].cost >= 1 && TUNE[id].cd, id);
+    assert.ok(Object.values(TUNE[id]).some((v) => Array.isArray(v) && v.length === MAX_LVL && v[0] !== v[MAX_LVL - 1]), `${id}: levels change nothing`);
   }
+  for (const pool of POOLS) for (const k of pool) assert.ok(FOES[k] && foeSpec(k, 0).weapons.every((w) => MODULES[w.id]?.slot === 'weapon'), k);
 });
 
-test('weapons: the blaster hits the first up the lane, the beam burns harder with time, the missiles find any lane', () => {
-  let f = drill();
-  const far = dummy(f, 2, 6), near = dummy(f, 2, 3), side = dummy(f, 3, 3);
-  run(f, 1);
-  assert.ok(near.hp <= 47 && near.hp >= 45 && far.hp === 50 && side.hp === 50, `the blaster: ${50 - near.hp}`);
-  f = drill({ weapon: { id: 'blaster', lvl: 2 } });
-  const two = dummy(f, 2);
-  run(f, 1);
-  assert.ok(50 - two.hp > 5, 'level 2 hits harder');
-  f = drill({ weapon: { id: 'beam', lvl: 1 } });
-  const b = dummy(f, 2);
-  run(f, 0.5); const d1 = 50 - b.hp;
-  run(f, 2); const before = b.hp; run(f, 0.5); const d2 = before - b.hp;
-  assert.ok(d1 > 0 && d2 > d1 * 2, `the beam: ${d1.toFixed(2)} in the first half second, ${d2.toFixed(2)} later`);
-  f = drill({ weapon: { id: 'missiles', lvl: 1 } });
-  const away = dummy(f, 0);
-  run(f, 2);
-  assert.ok(away.hp < 50, 'a missile reaches an enemy two lanes away');
-});
-
-test('a shield in front stops shots and the beam; a blast goes through. A big rock is the same', () => {
-  for (const [weapon, through] of [['blaster', false], ['beam', false], ['missiles', true]]) {
-    const f = drill({ weapon: { id: weapon, lvl: 1 } });
-    const e = f.spawn('shielder', 2, 5);
-    e.cd = 99;
-    run(f, 2);
-    assert.equal(e.hp < e.hpMax, through, weapon);
+test('the smart player loses less hull than the lazy one', () => {
+  const lost = { smart: 0, lazy: 0 };
+  for (const skill of ['smart', 'lazy']) for (let seed = 1; seed <= 8; seed++) for (const type of ['patrol', 'nebula']) {
+    const r = playFight(Fight, { seed, type, depth: seed % 4 }, skill).result();
+    lost[skill] += HULL - r.hull;
   }
-  const f = drill();
-  const rock = f.spawn('rock', 2, 6, { big: true });
-  run(f, 1);
-  assert.equal(rock.hp, rock.hpMax, 'a shot does not break a big rock');
-  run(f, 3);
-  assert.ok(f.hits === 1 && f.shield.cells === 1, 'it lands on the ship');
-});
-
-test('engines: the dash lets a shot through, the chrono slows the world, the ram burns what comes down; each recharges', () => {
-  let f = drill();
-  assert.ok(f.act());
-  f.bullet(2, 0.6);
-  run(f, 0.5);
-  assert.equal(f.hits, 0, 'the dash');
-  assert.ok(!f.act(), 'not again before it recharges');
-  run(f, TUNE.dash.cd[0] + 1);
-  assert.ok(f.act());
-  f = drill({ engine: { id: 'chrono', lvl: 1 } });
-  f.bullet(0, 5);
-  f.act(); run(f, 1);
-  assert.ok(Math.abs(f.eb[0].y - (5 - f.eb[0].v * TUNE.chrono.slow)) < 0.05, 'the chrono');
-  f = drill({ engine: { id: 'ram', lvl: 1 } });
-  quiet(f);
-  f.act();
-  const g = f.spawn('gnat', 2, 1.5);
-  f.bullet(2, 1);
-  run(f, 1);
-  assert.ok(g.dead && f.hits === 0 && f.eb.length === 0, 'the ram');
-});
-
-test('shields: the mirror sends the shot back up the lane, the nova wipes the shots around when it breaks', () => {
-  let f = drill({ shield: { id: 'mirror', lvl: 1 } });
-  quiet(f);
-  const e = f.spawn('gunner', 2, 5);
-  e.cd = 99;
-  f.bullet(2, 1);
-  run(f, 2);
-  assert.ok(e.hp < e.hpMax && f.hull === HULL, 'the mirror');
-  f = drill({ shield: { id: 'nova', lvl: 1 } });
-  f.shield.cells = 1; f.shield.wait = 5;   // (else it is full again at once)
-  for (const lane of [1, 3]) f.bullet(lane, 2);
-  f.bullet(2, 0.8);
-  run(f, 0.2);
-  assert.equal(f.eb.length, 0, 'the nova');
-});
-
-test('auxiliaries: drones fire up the lanes beside, a mine waits in its lane, the interceptor shoots a shot down, the tractor reaches', () => {
-  let f = drill({ aux: [{ id: 'drones', lvl: 1 }] });
-  quiet(f);
-  const l = dummy(f, 1), own = dummy(f, 2), r = dummy(f, 3);
-  run(f, 2);
-  assert.ok(l.hp < 50 && r.hp < 50 && own.hp === 50, 'drones');
-  f = drill({ aux: [{ id: 'mines', lvl: 1 }] });
-  quiet(f);
-  run(f, 1.1);
-  assert.equal(f.mines.length, 1, 'a mine is left');
-  f.go(1);
-  const g = f.spawn('gnat', 2, 3);
-  run(f, 2);
-  assert.ok(g.dead && f.hits === 0, 'the mine goes off under a gnat');
-  f = drill({ aux: [{ id: 'pd', lvl: 1 }] });
-  f.bullet(2, 3);
-  run(f, 1);
-  assert.deepEqual([f.hits, f.eb.length], [0, 0], 'the interceptor');
-  f = drill({ aux: [{ id: 'tractor', lvl: 1 }] });
-  f.drop(3, 1, 4); f.drop(0, 1, 4);
-  run(f, 1.5);
-  assert.equal(f.scrap, 5, 'the lane beside is reached (and scrap is worth more), two lanes away is not');
-});
-
-test('scrap falls down the lane of the wreck: taken in that lane, lost in another; a won fight takes the rest', () => {
-  const f = drill();
-  f.spawn('gunner', 2, 3, { hp: 1, cd: 99 });
-  run(f, 3);
-  assert.equal(f.scrap, ENEMIES.gunner.scrap);
-  const g = drill();
-  g.spawn('gunner', 2, 3, { hp: 1, cd: 99 });
-  run(g, 0.4); g.go(1); g.go(1);
-  run(g, 3);
-  assert.equal(g.scrap, 0);
-  const h = new Fight({ seed: 1, type: 'elite', depth: 0 });
-  h.drop(0, 5, 7);
-  h.kill(h.boss()); h.step();
-  assert.ok(h.winning && h.scrap >= 7 + ENEMIES.ace.scrap);
-});
-
-test('what flies down hits the ship in its lane, unless shot on the way', () => {
-  const f = drill();
-  quiet(f);
-  f.spawn('gnat', 2, 2); f.spawn('gnat', 4, 2);
-  run(f, 2);
-  assert.equal(f.hits, 1);
-  const g = drill();
-  g.spawn('gnat', 2, 4);
-  run(g, 3);
-  assert.equal(g.hits, 0, 'shot down');
-});
-
-test('the boss: its core cannot be hurt while a turret stands', () => {
-  const f = new Fight({ seed: 1, type: 'boss', depth: 3 });
-  run(f, 2);
-  const core = f.boss();
-  assert.ok(core.armor && !f.hurt(core, 5, 'blast'));
-  for (const e of f.enemies) if (ENEMIES[e.kind].part) f.kill(e);
-  run(f, 0.1);
-  assert.ok(!core.armor && f.hurt(core, 5, 'shot'));
-  assert.ok(f.progress() > 0 && f.progress() < 1);
-});
-
-test('the salvage: the jump out is the win, after a moment; whoever is left behind gives nothing', () => {
-  const f = new Fight({ seed: 1, type: 'salvage', depth: 1 });
-  assert.ok(!f.leave());
-  run(f, 10);
-  const kills = f.kills;
-  assert.ok(f.enemies.some((e) => !ENEMIES[e.kind].neutral), 'enemies are there');
-  assert.ok(f.leave());
-  run(f, 2);
-  assert.ok(f.over && f.won && f.kills === kills);
-});
-
-test('the meteors and the chase are won by lasting them out', () => {
-  for (const type of ['meteors', 'chase']) {
-    const f = playFight(Fight, { seed: 4, type, depth: 1 }, 'ace');
-    assert.ok(f.won && Math.abs(f.t - f.enc.T) < 2, `${type}: ${f.t.toFixed(1)} s of ${f.enc.T}`);
-  }
-});
-
-test('enemies: every kind of the sectors has a price, a lane to stand in, and is drawn', () => {
-  for (const pool of POOLS) for (const k of pool) assert.ok(ENEMIES[k].cost >= 1 && ENEMIES[k].hp > 0, k);
-  const f = new Fight({ seed: 5, type: 'fleet', depth: 11 });
-  for (let i = 0; i < 40 / STEP; i++) { f.step(); for (const e of f.enemies) assert.ok(e.lane >= 0 && e.lane < LANES && e.y <= TOP + 3, `${e.kind} off the field`); }
-  const src = readFileSync(new URL('../public/view.js', import.meta.url), 'utf8');
-  for (const k of Object.keys(ENEMIES)) assert.ok(new RegExp(`\\n  ${k}\\(ctx`).test(src), `view.js draws no ${k}`);
+  assert.ok(lost.smart < lost.lazy * 0.75, `hull lost: smart ${lost.smart}, lazy ${lost.lazy}`);
 });

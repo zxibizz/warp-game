@@ -1,38 +1,80 @@
-// A fight in real time on five lanes, with no drawing and no browser. The ship stands in one lane and fires up it by
-// itself; the player steps from lane to lane and has one maneuver. The enemy's ships fire down their own lanes and
-// light up before a shot, so what is coming is always seen: a shot flying down a lane, a lane lit before a line of
-// fire, a rock on its way. Fixed steps of STEP seconds from a seed (base.js); the whole state is plain data.
+// A fight: a duel of two ships, with no drawing and no browser. The ships stand facing each other; nobody dodges by
+// hand. A weapon charges by itself while it has power; aimed at a room of the enemy it fires the moment it is
+// charged (and again at every charge), not aimed it keeps its charge — so a volley is gathered by holding the
+// weapons and aiming them all at once. A shield layer stops one shot and comes back a moment later: one shot at a
+// time does little, a volley breaks through. A hit takes hull and breaks the room it hit: a broken shield holds
+// fewer layers, broken weapons less power, a broken engine dodges less, a broken reactor feeds less. Rooms mend by
+// themselves; the hull only at the shipyard.
 //
-// Health comes in whole cells: a shot takes one, a collision as much as the thing weighs. The shield's cells come
-// back during the fight, the hull's do not come back at all (only at the shipyard).
-import { LANES, TOP, STEP, W, rngStep } from './base.js';
-import { modState, modulesTick, engineAct, shieldHit, missileBlast, phased, rammed, tractorOf } from './modules.js';
-import { ENEMIES } from './enemies.js';
+// The player shares out the reactor's power (the shield, the engine, each weapon on or off), aims, and presses the
+// buttons of the modules that have one. The game may be paused at any moment and everything done in the pause.
+// Fixed steps of STEP seconds from a seed (base.js); the whole state is plain data.
+import { STEP, ROOMS, rngStep } from './base.js';
+import { MODULES, TUNE, L, capOf } from './modules.js';
+import { foeSpec, FOES } from './ships.js';
 import { ENCOUNTERS } from './encounters.js';
 
-export const HULL = 6;          // hull cells of a new ship
-export const TOUGH = 0.25;      // a sector adds this much to the enemies' hulls
-export const PACE = 0.2;        // … and to how often they fire
-export const SHOT_V = 4.5;      // an enemy's shot flies this many rows a second (a little faster in every next sector)
-export const START = { weapon: { id: 'blaster', lvl: 1 }, engine: { id: 'dash', lvl: 1 }, shield: { id: 'accu', lvl: 1 }, aux: [] };
-const MAX_EB = 120, MAX_ENEMIES = 40;
+export const HULL = 20;          // hull of a new ship
+export const REPAIR = 6;          // a broken cell of a room mends in this many seconds (a hit does not set it back)
+export const JUMP_T = 40;        // the jump drive charges in this many seconds at one cell of the engine's power
+export const DODGE_MAX = 0.85;
+export const FOE_PACE = [0.8, 0.12];   // how fast the enemy's weapons charge: in the first sector, and what each next one adds
+export const FLY = { laser: 0.9, ion: 0.9, missile: 1.4, flak: 0.8, beam: 0.3, drone: 0.8, reflect: 0.7, rock: 1.1 };
+export const START = {
+  weapons: [{ id: 'laser', lvl: 2 }, { id: 'ion', lvl: 1 }], shield: { id: 'barrier', lvl: 1 }, engine: { id: 'thrusters', lvl: 1 },
+  aux: [], reactor: 5, missiles: 4,
+};
+// what an AI aims at: the weights of the rooms
+const AIM = { shield: 3, weapons: 3, engine: 2, reactor: 2 };
+
+// A ship as plain data; the same for the player's (side 0) and the enemy's (side 1).
+// spec: { hull, hullMax, weapons: [{ id, lvl }], shield: { id, lvl } | power, engine: { id, lvl } | power, aux, reactor, missiles }
+function makeShip(side, spec) {
+  const sh = typeof spec.shield === 'object' ? spec.shield : { id: 'barrier', lvl: 1, cap: spec.shield };
+  const en = typeof spec.engine === 'object' ? spec.engine : { id: 'thrusters', lvl: 1, cap: spec.engine };
+  const shCap = sh.cap ?? capOf(sh), enCap = en.cap ?? capOf(en);
+  const weps = (spec.weapons ?? []).filter((w) => w && w.id).map((w) => ({ id: w.id, lvl: w.lvl ?? 1, cost: TUNE[w.id].cost, cd: L(TUNE[w.id].cd, w.lvl ?? 1), charge: 0, on: true, pow: false, tg: null }));
+  const wCap = weps.reduce((n, w) => n + w.cost, 0);
+  const room = (cap) => ({ cap, dmg: 0, ion: 0, rep: 0 });
+  const s = {
+    side, hull: spec.hull ?? HULL, hullMax: spec.hullMax ?? spec.hull ?? HULL,
+    sh: { id: sh.id, lvl: sh.lvl ?? 1 }, en: { id: en.id, lvl: en.lvl ?? 1 },
+    rooms: { shield: room(shCap), weapons: room(wCap), engine: room(enCap), reactor: room(spec.reactor ?? shCap + wCap + enCap) },
+    want: { shield: shCap, engine: enCap }, weps,
+    aux: (spec.aux ?? []).filter((a) => a && a.id).map((a) => ({ id: a.id, lvl: a.lvl ?? 1, cd: a.id === 'drone' ? 3 : 0, tg: null })),
+    pow: { shield: 0, weapons: 0, engine: 0 }, layers: 0, layerT: 0,
+    ammo: spec.missiles ?? 0, jump: 0, boost: 0, boostCd: 0, cloak: 0, hold: 0,
+  };
+  // the reactor may be smaller than all the rooms together: then the engine keeps one cell (or the jump drive would
+  // never charge), the weapons in their order take what they need, the shield the rest; what does not fit is off
+  let left = s.rooms.reactor.cap;
+  const first = Math.min(enCap, left, 1);
+  left -= first;
+  for (const w of s.weps) { w.on = w.cost <= left; if (w.on) left -= w.cost; }
+  s.want.shield = Math.min(shCap, left); left -= s.want.shield;
+  s.want.engine = first + Math.min(enCap - first, left);
+  return s;
+}
 
 export class Fight {
   constructor(spec) {
     if (!spec) return;   // (clone() fills it in)
-    const { seed = 1, type = 'fleet', depth = 0, ship = {}, carries = null } = spec;
+    const { seed = 1, type = 'patrol', depth = 0, ship = {}, carries = null } = spec;
     this.seed = seed >>> 0; this.rs = this.seed;
     this.type = type; this.depth = depth; this.sector = Math.floor(depth / 4); this.carries = carries;
-    this.pace = 1 + PACE * this.sector;
-    this.t = 0; this.slow = 1; this.lane = 2; this.inv = 0;
-    this.hullMax = ship.hullMax ?? HULL; this.hull = ship.hull ?? this.hullMax;
-    this.weapon = modState(ship.weapon ?? START.weapon); this.engine = modState(ship.engine ?? START.engine); this.shield = modState(ship.shield ?? START.shield);
-    this.aux = (ship.aux ?? []).filter((a) => a && a.id).map(modState);
-    this.enemies = []; this.eb = []; this.pb = []; this.mines = []; this.drops = []; this.beams = [];
-    this.nextId = 1; this.scrapF = 0; this.kills = 0; this.hits = 0;
-    this.over = false; this.won = false; this.winning = false; this.lost = false; this.left = false; this.endT = 0;
-    this.events = []; this.enc = {};
-    ENCOUNTERS[type].init(this);
+    this.t = 0; this.nextId = 1;
+    this.over = false; this.won = false; this.fled = false; this.ending = 0; this.endT = 0;
+    this.events = []; this.shots = []; this.enc = {}; this.nebula = false;
+    this.ships = [makeShip(0, { ...START, ...ship }), null];
+    ENCOUNTERS[type].init(this);   // (it puts the enemy's ship in: this.setFoe)
+    for (const s of this.ships) { powerUp(this, s); s.layers = this.layerCap(s); }
+  }
+  get me() { return this.ships[0]; }
+  get foe() { return this.ships[1]; }
+  setFoe(kind, opts) {
+    const F = foeSpec(kind, this.sector, opts);
+    this.foeKind = kind; this.loot = { scrap: F.scrap, ammo: F.ammo };
+    this.ships[1] = Object.assign(makeShip(1, F), { kind, volley: F.volley, phases: F.phases.map((p) => ({ ...p, done: false })), lvl: F.lvl, elite: !!opts?.elite });
   }
   clone() {
     const c = new Fight(), ev = this.events;
@@ -41,118 +83,105 @@ export class Fight {
     this.events = ev;
     return c;
   }
-  get scrap() { return Math.floor(this.scrapF + 1e-6); }
-  result() { return { won: this.won, hull: Math.max(0, this.hull), scrap: this.scrap, time: this.t, kills: this.kills, hits: this.hits }; }
-  progress() { return Math.min(1, Math.max(0, ENCOUNTERS[this.type].progress(this))); }
+  result() {
+    const me = this.me, rep = me.aux.find((q) => q.id === 'repair');
+    const hull = Math.min(me.hullMax, Math.max(0, me.hull) + (this.won && rep && me.hull > 0 ? L(TUNE.repair.hull, rep.lvl) : 0));
+    return { won: this.won, fled: this.fled, hull, scrap: this.won ? this.scrapWon : 0, missiles: me.ammo + (this.won && !this.fled ? this.loot.ammo : 0), time: this.t, kills: this.won && !this.fled ? 1 : 0 };
+  }
+  get scrapWon() {
+    if (!this.won) return 0;
+    return this.fled ? Math.round(this.loot.scrap * 0.5) : this.loot.scrap;   // (a chase escaped: half)
+  }
+  progress() { const f = this.foe; return f ? Math.min(1, Math.max(0, 1 - f.hull / f.hullMax)) : 0; }
+  live() { return !this.over && !this.ending; }
 
   // ---------- the player ----------
-  // a step to the next lane (dir: −1 or 1)
-  go(dir) {
-    const lane = this.lane + dir;
-    if (this.lost || this.winning || lane < 0 || lane >= LANES) return false;
-    this.lane = lane;
-    this.ev('move', lane, 0);
+  // the power wanted in the shield or the engine; refused if the reactor has no free cell for it
+  setPower(room, n) {
+    const s = this.me;
+    if (!this.live() || !(room in s.want)) return false;
+    n = Math.max(0, Math.min(s.rooms[room].cap, n));
+    if (n > s.want[room] && wantSum(s) - s.want[room] + n > s.rooms.reactor.cap) return false;
+    if (n === s.want[room]) return false;
+    s.want[room] = n;
+    powerUp(this, s);
     return true;
   }
-  act() { return !this.lost && !this.winning && engineAct(this); }
-  canLeave() { const E = ENCOUNTERS[this.type]; return !this.lost && !this.winning && !!E.canLeave && E.canLeave(this); }
-  leave() { if (!this.canLeave()) return false; this.left = true; return true; }
-
-  // ---------- what the modules, the enemies and the fights use ----------
-  rand() { const [s, v] = rngStep(this.rs); this.rs = s; return v; }
-  int(n) { return Math.floor(this.rand() * n); }
-  ev(type, lane, y, more) { const e = { type, lane, y, x: ((lane + 0.5) * W) / LANES }; if (more) Object.assign(e, more); this.events.push(e); }
-  // the first enemy up a lane (the one a shot up it would hit)
-  first(lane) {
-    let best = null;
-    for (const e of this.enemies) if (!e.dead && !e.gone && e.lane === lane && e.y > 0.3 && e.y < TOP + 0.6 && (!best || e.y < best.y)) best = e;
-    return best;
+  power(room, d) { return this.setPower(room, this.me.want[room] + d); }
+  // a weapon on or off (off: it gives its power back and slowly loses its charge)
+  toggle(i) {
+    const s = this.me, w = s.weps[i];
+    if (!this.live() || !w) return false;
+    if (!w.on && wantSum(s) + w.cost > s.rooms.reactor.cap) return false;
+    w.on = !w.on;
+    powerUp(this, s);
+    return true;
   }
-  // the lowest enemy a missile may chase: one that fights before a rock or a wreck, never an armored one
-  lowest() {
-    let best = null, bs = 1e9;
-    for (const e of this.enemies) {
-      if (e.dead || e.gone || e.armor || e.y > TOP + 0.6 || e.y < 0.3) continue;
-      const s = e.y + (ENEMIES[e.kind].neutral ? 20 : 0);
-      if (s < bs) { bs = s; best = e; }
+  // a weapon aimed at a room of the enemy (null: held — it keeps its charge)
+  aim(i, room) {
+    const w = this.me.weps[i];
+    if (!this.live() || !w || (room !== null && !ROOMS.includes(room))) return false;
+    w.tg = room;
+    return true;
+  }
+  // the hack is aimed like a weapon
+  aimHack(room) {
+    const a = this.me.aux.find((q) => q.id === 'hack');
+    if (!this.live() || !a || (room !== null && !ROOMS.includes(room))) return false;
+    a.tg = room;
+    return true;
+  }
+  // a module's button: the afterburner, the cloak
+  press(id) {
+    const s = this.me;
+    if (!this.live()) return false;
+    if (id === 'afterburner' && s.en.id === 'afterburner') {
+      if (s.boostCd > 0 || s.rooms.engine.ion > 0 || s.pow.engine <= 0) return false;
+      const T = TUNE.afterburner;
+      s.boost = T.t; s.boostCd = L(T.cd, s.en.lvl);
+      this.ev('boost', 0);
+      return true;
     }
-    return best;
+    const a = s.aux.find((q) => q.id === id && MODULES[id].button);
+    if (!a || a.cd > 0) return false;
+    if (id === 'cloak') { s.cloak = L(TUNE.cloak.t, a.lvl); a.cd = L(TUNE.cloak.cd, a.lvl); this.ev('cloak', 0); return true; }
+    return false;
   }
-  boss() { for (const e of this.enemies) if (!e.dead && (e.kind === 'core' || e.kind === 'ace')) return e; return null; }
-  // the free places of the two top rows, [lane, row]
-  freeCells() {
-    const out = [];
-    for (let row = TOP - 1; row <= TOP; row++) for (let lane = 0; lane < LANES; lane++) if (!this.holder(lane, row)) out.push([lane, row]);
-    return out;
-  }
-  holder(lane, row) { return this.enemies.find((e) => !e.dead && !e.gone && !e.fall && e.lane === lane && e.sy === row); }
-  // a ship of the top rows steps a lane aside, if the place is free
-  shift(e, d) {
-    const lane = e.lane + d;
-    if (!d || lane < 0 || lane >= LANES || this.holder(lane, e.sy)) return false;
-    e.lane = lane;
+  canJump() { return this.live() && this.type !== 'boss' && this.me.jump >= 1; }
+  jump() {
+    if (!this.canJump()) return false;
+    this.fled = true; this.won = this.type === 'chase';   // (a chase is won by getting away; elsewhere it is a retreat)
+    this.ending = 1; this.endT = 1.2; this.shots.length = 0;
+    this.ev('jump', 0);
     return true;
   }
-  spawn(kind, lane, y, o) {
-    if (this.enemies.length >= MAX_ENEMIES) return null;
-    const E = ENEMIES[kind];
-    const hp = Math.round(E.hp * (E.neutral || E.hazard ? 1 : 1 + TOUGH * this.sector));
-    const e = { id: this.nextId++, kind, lane, y, sy: y, hp, hpMax: hp, cd: 0, fall: 0, arm: false, on: false, guard: false, armor: false, flash: 0, dead: false, gone: false };
-    if (o) Object.assign(e, o);
-    if (E.init) E.init(this, e);
-    this.enemies.push(e);
-    return e;
+  // what a ship's shield can hold now (a nebula lets one layer at most)
+  layerCap(s) {
+    let n = s.pow.shield + (s.sh.id === 'bastion' && s.pow.shield > 0 ? TUNE.bastion.extra : 0);
+    if (this.nebula) n = Math.min(1, n);
+    return n;
   }
-  hurt(e, dmg, src) {
-    if (e.dead || e.gone) return false;
-    if (e.armor || (e.guard && src !== 'blast')) { if (src !== 'beam') this.ev('block', e.lane, e.y); return false; }
-    e.hp -= dmg; e.flash = 0.1;
-    if (e.hp <= 0) this.kill(e);
-    return true;
+  dodge(s) {
+    if (s.rooms.engine.ion > 0) return 0;
+    const per = s.side === 0 ? TUNE[s.en.id].dodge : TUNE.thrusters.dodge;
+    return Math.min(DODGE_MAX, s.pow.engine * per + (s.boost > 0 ? TUNE.afterburner.boost : 0));
   }
-  kill(e) {
-    if (e.dead) return;
-    const E = ENEMIES[e.kind];
-    e.dead = true;
-    if (!E.neutral && !E.hazard) this.kills++;
-    this.ev('kill', e.lane, e.y, { k: e.kind, r: E.big ? 1 : 0.4 });
-    if (E.scrap) this.drop(e.lane, e.y, Math.round(E.scrap * (1 + 0.25 * this.sector)));
-    if (E.dead) E.dead(this, e);
+
+  // ---------- what the encounters use ----------
+  rand() { const [st, v] = rngStep(this.rs); this.rs = st; return v; }
+  int(n) { return Math.floor(this.rand() * n); }
+  ev(type, side, more) { const e = { type, side }; if (more) Object.assign(e, more); this.events.push(e); }
+  // a shot from a ship (or from nowhere: a rock) at a room of the other
+  shoot(from, to, k, room, { dmg = 1, delay = 0, wi = -1, power = 0 } = {}) {
+    const born = this.t + delay;
+    this.shots.push({ id: this.nextId++, k, from, to, room, dmg, power, wi, born, at: born + FLY[k] });
   }
-  drop(lane, y, v) { this.drops.push({ id: this.nextId++, lane, y, v }); }
-  take(d) { d.dead = true; this.scrapF += d.v * tractorOf(this).gain; this.ev('pick', d.lane, 0, { v: d.v }); }
-  // a shot down a lane
-  bullet(lane, y) {
-    if (this.eb.length >= MAX_EB) return;
-    this.eb.push({ lane, y, v: SHOT_V * (1 + 0.08 * this.sector), born: this.t, dead: false });
-    this.ev('eshot', lane, y);
-  }
-  // a line of fire along a whole lane: lit for `warn` seconds, then it strikes (below: it comes from under the ship)
-  beam(lane, warn, { pierce = false, owner = 0, below = false } = {}) {
-    this.beams.push({ lane, warn, warn0: warn, fire: 0.25, pierce, owner, below, fired: false });
-    this.ev('warn', lane, 0);
-  }
-  // a hit on the ship: the shield takes it if it has a cell (unless the hit goes through shields), else the hull does
-  hitShip(dmg, { pierce = false, shot = false } = {}) {
-    if (this.inv > 0 || this.lost || this.winning || phased(this)) return false;
-    this.hits++;
-    if (!pierce && this.shield.cells > 0) { this.inv = 0.4; shieldHit(this, shot); return true; }
-    this.hull -= dmg; this.inv = 1;
-    this.shield.wait = Math.max(this.shield.wait, 1.5);
-    this.ev('hull', this.lane, 0, { left: this.hull });
-    if (this.hull <= 0) { this.hull = 0; this.lost = true; this.endT = 1.2; this.ev('lose', this.lane, 0); }
-    return true;
-  }
-  // The fight is won. When the ship has flown through or jumped away, whoever was left stays behind; the escorts of
-  // a beaten boss blow up with it. The scrap still flying is taken along.
-  win() {
-    this.winning = true; this.endT = 1.2;
-    this.eb.length = 0; this.beams.length = 0;
-    const away = this.left || ENCOUNTERS[this.type].timed;
-    for (const e of this.enemies) { if (away || ENEMIES[e.kind].neutral || ENEMIES[e.kind].hazard) e.gone = true; else this.kill(e); }
-    for (const d of this.drops) this.take(d);
-    this.drops = [];
-    this.ev('win', this.lane, 0);
+  // a weapon is added to a ship in the fight (the boss's phases): it gets the power it needs
+  addWeapon(s, id) {
+    const lvl = s.lvl ?? 1;
+    s.weps.push({ id, lvl, cost: TUNE[id].cost, cd: L(TUNE[id].cd, lvl), charge: 0, on: true, pow: false, tg: null });
+    s.rooms.weapons.cap += TUNE[id].cost; s.rooms.reactor.cap += TUNE[id].cost;
+    if (id === 'missile') s.ammo += 4;
   }
 
   // ---------- a step ----------
@@ -160,84 +189,182 @@ export class Fight {
     this.events.length = 0;
     if (this.over) return;
     this.t += STEP;
-    if (this.lost || this.winning) {
+    if (this.ending) {
       this.endT -= STEP;
-      if (this.endT <= 0) { this.over = true; this.won = this.winning; }
+      if (this.endT <= 0) this.over = true;
       return;
     }
-    this.slow = 1;
-    this.inv = Math.max(0, this.inv - STEP);
-    modulesTick(this);
-    const dt = STEP * this.slow;
     const E = ENCOUNTERS[this.type];
-    E.update(this, dt);
-    if (this.left || E.done(this)) { this.win(); return; }
-    // the enemies: the ships of the top rows act, the rest flies down
-    for (let i = 0, n = this.enemies.length; i < n; i++) {
-      const e = this.enemies[i];
-      if (e.dead || e.gone) continue;
-      if (e.flash > 0) e.flash -= STEP;
-      const K = ENEMIES[e.kind];
-      if (K.tick) K.tick(this, e, dt);
-      if (!e.fall) continue;
-      e.y -= e.fall * dt;
-      if (e.y > 0.45) continue;
-      if (e.y < -0.7) { e.gone = true; continue; }
-      if (e.lane !== this.lane && !rammed(this, e.lane)) continue;
-      if (rammed(this, e.lane)) { this.ev('boom', e.lane, e.y, { k: 'ram' }); this.kill(e); e.gone = true; continue; }
-      if (this.hitShip(e.touch ?? K.touch ?? 1)) e.gone = true;   // (spent on the ship: no kill, no scrap — only the ram's burn counts)
+    for (const s of this.ships) {
+      tickRooms(this, s);
+      powerUp(this, s);
+      tickShield(this, s);
+      if (s.side === 1) think(this, s);
+      tickWeapons(this, s);
+      tickAux(this, s);
     }
-    // the ship's shots
-    for (const p of this.pb) {
-      if (p.k === 'missile') {
-        const tg = this.enemies.find((e) => e.id === p.tg && !e.dead && !e.gone) || this.lowest();
-        if (!tg) { p.dead = true; continue; }
-        p.tg = tg.id;
-        const dx = tg.lane - p.x, dy = tg.y - p.y, d = Math.sqrt(dx * dx + dy * dy), m = p.v * STEP;
-        if (d <= m + 0.2) { p.x = tg.lane; p.y = tg.y; p.dead = true; missileBlast(this, p); continue; }
-        p.x += (dx / d) * m; p.y += (dy / d) * m;
-        continue;
-      }
-      p.y += p.v * STEP;
-      if (p.y > TOP + 1) { p.dead = true; continue; }
-      const e = this.first(p.lane);
-      if (!e || e.y - 0.35 > p.y) continue;
-      p.dead = true;
-      if (this.hurt(e, p.dmg, p.k)) this.ev('ehit', e.lane, e.y);
+    E.update(this, STEP);
+    this.landShots();
+    if (!this.ending && this.me.hull <= 0) this.finish(false);   // (both at once: the ship is lost all the same)
+    else if (!this.ending && this.foe.hull <= 0) this.finish(true);
+  }
+  finish(won) {
+    this.ending = 1; this.endT = won ? 1.4 : 1.6; this.won = won; this.shots.length = 0;
+    if (won) { this.foe.hull = 0; this.ev('kill', 1, { scrap: this.scrapWon }); this.ev('win', 0); }
+    else { this.me.hull = 0; this.ev('kill', 0); this.ev('lose', 0); }
+  }
+  landShots() {
+    let n = 0;
+    for (const q of this.shots) {
+      if (this.t >= q.at) { if (!this.ending) land(this, q); }
+      else this.shots[n++] = q;
     }
-    // the enemy's shots and lines of fire
-    for (const q of this.eb) {
-      if (q.dead) continue;
-      q.y -= q.v * dt;
-      if (q.y < -0.7) { q.dead = true; continue; }
-      if (q.y > 1.3 || (q.lane !== this.lane && !rammed(this, q.lane))) continue;
-      if (rammed(this, q.lane)) { q.dead = true; continue; }
-      if (q.y < 0.4 && q.y > -0.4 && this.hitShip(1, { shot: true })) q.dead = true;
-    }
-    for (const b of this.beams) {
-      if (b.owner && !b.fired && !this.enemies.some((e) => e.id === b.owner && !e.dead)) { b.fire = 0; continue; }
-      if (b.warn > 0) { b.warn -= dt; continue; }
-      if (!b.fired) { b.fired = true; this.ev('laser', b.lane, 0); }
-      b.fire -= dt;
-      if (b.lane === this.lane) this.hitShip(1, { pierce: b.pierce });
-    }
-    // scrap falls down its lane: taken in that lane (or near enough for a tractor)
-    const reach = tractorOf(this).reach;
-    for (const d of this.drops) {
-      d.y -= 2.2 * dt;
-      if (d.y > 0.5) continue;
-      if (Math.abs(d.lane - this.lane) <= reach) this.take(d);
-      else if (d.y < -0.6) { d.dead = true; this.ev('miss', d.lane, 0); }
-    }
-    sweep(this.enemies, (e) => e.dead || e.gone);
-    sweep(this.pb, (p) => p.dead);
-    sweep(this.eb, (q) => q.dead);
-    sweep(this.drops, (d) => d.dead);
-    sweep(this.beams, (b) => b.fire <= 0);
+    this.shots.length = n;
   }
 }
-function sweep(a, gone) {
-  let n = 0;
-  for (let i = 0; i < a.length; i++) if (!gone(a[i])) a[n++] = a[i];
-  a.length = n;
+
+// the power all the wishes of a ship take together
+export const wantSum = (s) => s.want.shield + s.want.engine + s.weps.reduce((n, w) => n + (w.on ? w.cost : 0), 0);
+// The power each room gets now: the reactor's cells that are whole (an ionized reactor gives two less) go to the
+// shield first, then the weapons in their order, then the engine; no room takes more than its whole cells.
+function powerUp(f, s) {
+  const R = s.rooms;
+  let avail = Math.max(0, R.reactor.cap - R.reactor.dmg - (R.reactor.ion > 0 ? 2 : 0));
+  const sh = Math.min(s.want.shield, R.shield.cap - R.shield.dmg, avail);
+  avail -= sh;
+  const wCap = Math.min(R.weapons.cap - R.weapons.dmg, avail);
+  let used = 0;
+  for (const w of s.weps) { w.pow = w.on && used + w.cost <= wCap; if (w.pow) used += w.cost; }
+  avail -= used;
+  s.pow.shield = sh; s.pow.weapons = used; s.pow.engine = Math.min(s.want.engine, R.engine.cap - R.engine.dmg, avail);
 }
+// broken cells mend one by one; an ionized room waits; the buttons' timers run
+function tickRooms(f, s) {
+  const rep = s.aux.find((a) => a.id === 'repair'), every = rep ? L(TUNE.repair.every, rep.lvl) : REPAIR;
+  for (const k of ROOMS) {
+    const R = s.rooms[k];
+    if (R.ion > 0) { R.ion = Math.max(0, R.ion - STEP); if (R.ion === 0) f.ev('union', s.side, { room: k }); continue; }
+    if (R.dmg <= 0) continue;
+    R.rep += STEP;
+    if (R.rep >= every) { R.rep = 0; R.dmg--; f.ev('mend', s.side, { room: k }); }
+  }
+  if (s.boost > 0) s.boost = Math.max(0, s.boost - STEP);
+  if (s.boostCd > 0) s.boostCd = Math.max(0, s.boostCd - STEP);
+  if (s.cloak > 0) { s.cloak = Math.max(0, s.cloak - STEP); if (s.cloak === 0) f.ev('uncloak', s.side); }
+  // the jump drive: only the player's, it charges with the engine's power
+  if (s.side === 0 && s.jump < 1 && s.rooms.engine.ion <= 0 && f.type !== 'boss') {
+    const k = s.en.id === 'warpcore' ? TUNE.warpcore.jump : 1;
+    s.jump = Math.min(1, s.jump + (STEP * s.pow.engine * k) / JUMP_T);
+    if (s.jump >= 1) f.ev('ready', 0, { k: 'jump' });
+  }
+}
+function tickShield(f, s) {
+  const cap = f.layerCap(s);
+  if (s.layers > cap) { s.layers = cap; s.layerT = 0; return; }
+  if (s.layers >= cap || s.rooms.shield.ion > 0) return;
+  s.layerT += STEP;
+  if (s.layerT >= L(TUNE[s.sh.id].recharge, s.sh.lvl)) { s.layerT = 0; s.layers++; f.ev('layer', s.side); }
+}
+function tickWeapons(f, s) {
+  const pace = s.side === 1 ? FOE_PACE[0] + FOE_PACE[1] * f.sector : 1, stopped = s.rooms.weapons.ion > 0;
+  s.weps.forEach((w, i) => {
+    if (!w.pow) { w.charge = Math.max(0, w.charge - 2 * STEP); return; }
+    if (stopped) return;
+    if (w.charge < w.cd) { w.charge = Math.min(w.cd, w.charge + STEP * pace); if (w.charge >= w.cd) f.ev('ready', s.side, { wi: i }); }
+    if (w.charge >= w.cd && w.tg && (w.id !== 'missile' || s.ammo > 0)) fire(f, s, i, w);
+  });
+}
+function fire(f, s, i, w) {
+  const T = TUNE[w.id], to = 1 - s.side;
+  w.charge = 0;
+  if (w.id === 'missile') s.ammo--;
+  if (w.id === 'beam') f.shoot(s.side, to, 'beam', w.tg, { power: L(T.power, w.lvl), wi: i });
+  else {
+    const n = L(T.shots, w.lvl);
+    for (let k = 0; k < n; k++) {
+      const room = w.id === 'flak' ? ROOMS[f.int(ROOMS.length)] : w.tg;
+      f.shoot(s.side, to, w.id, room, { dmg: L(T.dmg ?? 0, w.lvl), delay: k * (T.gap ?? 0), wi: i });
+    }
+  }
+  f.ev('fire', s.side, { k: w.id, wi: i, room: w.tg });
+  if (s.side === 1) w.tg = null;   // (the enemy picks a room anew for every volley)
+}
+function tickAux(f, s) {
+  for (const a of s.aux) {
+    if (a.cd > 0) a.cd = Math.max(0, a.cd - STEP);
+    if (a.id === 'drone' && a.cd <= 0) {
+      a.cd = L(TUNE.drone.every, a.lvl);
+      f.shoot(s.side, 1 - s.side, 'drone', ROOMS[f.int(ROOMS.length)], { dmg: TUNE.drone.dmg });
+      f.ev('fire', s.side, { k: 'drone' });
+    }
+    if (a.id === 'hack' && a.cd <= 0 && a.tg) {
+      const T = f.ships[1 - s.side];
+      a.cd = L(TUNE.hack.cd, a.lvl);
+      T.rooms[a.tg].ion = Math.max(T.rooms[a.tg].ion, L(TUNE.hack.t, a.lvl));
+      if (a.tg === 'shield') { T.layers = 0; T.layerT = 0; }   // (a hacked shield drops and stays down)
+      f.ev('hack', T.side, { room: a.tg });
+    }
+  }
+}
+// the enemy: every charged weapon picks a room; a ship that fires volleys waits for all its weapons (up to 3 s)
+function think(f, s) {
+  const ready = s.weps.filter((w) => w.pow && w.charge >= w.cd && !w.tg && (w.id !== 'missile' || s.ammo > 0));
+  if (!ready.length) { s.hold = 0; return; }
+  if (s.volley) {
+    const all = s.weps.every((w) => !w.pow || w.charge >= w.cd || (w.id === 'missile' && s.ammo <= 0));
+    s.hold += STEP;
+    if (!all && s.hold < 3) return;
+  }
+  s.hold = 0;
+  for (const w of ready) {
+    let r = f.rand() * 10, room = 'shield';
+    for (const k of ROOMS) { r -= AIM[k]; if (r < 0) { room = k; break; } }
+    w.tg = room;
+  }
+}
+// a shot arrives
+function land(f, q) {
+  const T = f.ships[q.to], S = q.from >= 0 ? f.ships[q.from] : null;
+  if (!T || T.hull <= 0) return;
+  const miss = () => f.ev('miss', T.side, { room: q.room, k: q.k });
+  if (T.cloak > 0) { miss(); return; }
+  if (q.k !== 'beam') {
+    // the defense drone shoots down a shot: a missile first (an ordinary shot only if no missile is about to come)
+    const d = T.aux.find((a) => a.id === 'defense' && a.cd <= 0);
+    if (d && (q.k === 'missile' || !f.shots.some((o) => o.to === T.side && o.k === 'missile' && o.at - f.t < 1.2))) {
+      d.cd = L(TUNE.defense.every, d.lvl);
+      f.ev('down', T.side, { room: q.room, k: q.k });
+      return;
+    }
+    if (f.rand() < f.dodge(T)) { miss(); return; }
+  }
+  if (q.k === 'missile') { hit(f, T, q.room, q.dmg, q.k); return; }
+  if (q.k === 'beam') {
+    const d = Math.max(0, q.power - T.layers);
+    if (T.layers > 0) f.ev('block', T.side, { room: q.room, k: q.k });
+    if (d > 0) hit(f, T, q.room, d, q.k);
+    return;
+  }
+  if (T.layers > 0) {   // a layer stops it
+    T.layers--; T.layerT = 0;
+    f.ev('block', T.side, { room: q.room, k: q.k });
+    if (q.k === 'ion') T.rooms.shield.ion = Math.max(T.rooms.shield.ion, L(TUNE.ion.ion, levelOf(S, 'ion')));
+    if (T.sh.id === 'mirror' && S && q.k !== 'reflect' && q.k !== 'rock') f.shoot(T.side, S.side, 'reflect', 'weapons', { dmg: TUNE.mirror.back });
+    return;
+  }
+  if (q.k === 'ion') {
+    T.rooms[q.room].ion = Math.max(T.rooms[q.room].ion, L(TUNE.ion.ion, levelOf(S, 'ion')));
+    f.ev('ion', T.side, { room: q.room });
+    return;
+  }
+  hit(f, T, q.room, q.dmg, q.k);
+}
+const levelOf = (s, id) => (s ? s.weps.find((w) => w.id === id)?.lvl ?? 1 : 1);
+function hit(f, T, room, d, k) {
+  if (d <= 0 || T.hull <= 0) return;
+  const R = T.rooms[room];
+  T.hull = Math.max(0, T.hull - d);
+  R.dmg = Math.min(R.cap, R.dmg + d);
+  f.ev('hit', T.side, { room, d, k, left: T.hull });
+}
+export { FOES };

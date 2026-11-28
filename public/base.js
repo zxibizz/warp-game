@@ -1,14 +1,12 @@
-// What every part of the rules shares: the field, the step, the seeded generator. The rules (core.js and the files it
-// uses) have no drawing and no browser in them: a fight runs in fixed steps of STEP seconds from a seed, so it is the
-// same on every device and a bot can play it in the tests.
+// What every part of the rules shares: the step and the seeded generator. The rules (core.js and the files it uses)
+// have no drawing and no browser in them: a fight runs in fixed steps of STEP seconds from a seed, so it is the same
+// on every device and a bot can play it in the tests.
 //
-// The field is LANES lanes wide and ROWS rows deep. The ship stands in row 0 and only changes lanes; the enemy's
-// ships hold the two top rows and fire down their own lanes; what flies at the ship crosses the rows between.
-export const LANES = 5;
-export const ROWS = 7;
-export const TOP = ROWS - 1;
+// A fight is a duel of two ships that stand facing each other: nobody dodges by hand. Each ship has four rooms that
+// can be aimed at — the shield, the weapons, the engine and the reactor — and the reactor's power is shared out
+// between the systems.
 export const STEP = 1 / 60;
-export const W = 9;             // (the width of the field for the sounds' left and right)
+export const ROOMS = ['shield', 'weapons', 'engine', 'reactor'];
 
 // mulberry32, one step: the state is a number kept by the caller
 export function rngStep(state) {

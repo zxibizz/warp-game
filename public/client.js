@@ -1,27 +1,29 @@
 // The page: screens and input. The rules of a fight are in core.js, of a run in run.js, the drawing in view.js. The
 // shell (window, canvas, sound, saving, updates, languages, settings) comes from kit/.
 //
-// A fight is in real time on five lanes. The ship fires by itself; a finger anywhere — best on the strip under the
-// field, where it covers nothing — puts the ship into the lane above it; a second finger (or the button by the pause,
-// or the space bar) is the maneuver. A run is saved whenever it changes (warp.run), so closing the game loses nothing but the fight being
-// fought: that one starts again, the same.
+// A fight is a duel: the enemy at the top, the player's ship at the bottom, the panel under the field. A tap on a
+// weapon's card picks it, a tap on a room of the enemy aims it there — it fires at every charge; a second tap on the
+// picked card holds it (it keeps its charge). The bolt on a card turns the weapon's power on or off; − and + share
+// the reactor between the shield and the engine. The round button is the pause: in it everything can still be
+// done, so a fight may be played as slowly as one likes. A run is saved whenever it changes (warp.run); a fight
+// interrupted by closing the game starts again, the same.
 import './lang.js';   // first: it puts the words into the page
 import { initNav, toHub, IN_HUB } from './hubnav.js';
 import { VERSION } from './version.js';
-import { t } from './kit/i18n.js';
+import { t, has } from './kit/i18n.js';
 import { initShell, makeCanvas, loop, Quality, view as win } from './kit/shell.js';
 import { initAudio, muffleMusic } from './kit/audio.js';
 import { load, save, remove, loadSettings } from './kit/store.js';
 import { initUpdate, home as updateHome } from './kit/update.js';
 import { addIcons, icon } from './kit/icons.js';
-import { $, on, langSheet, settingsSheet, sheet, doneButton, anySheetOpen, versionLabel } from './kit/ui.js';
+import { $, on, langSheet, settingsSheet, sheet, doneButton, anySheetOpen, versionLabel, switchRow } from './kit/ui.js';
 import { perfStrip } from './kit/perf.js';
-import { LANES, STEP } from './base.js';
-import { Fight, START } from './core.js';
+import { STEP, ROOMS } from './base.js';
+import { Fight, START, wantSum } from './core.js';
 import { MODULES, MAX_LVL, TUNE, L } from './modules.js';
 import * as R from './run.js';
 import { createView } from './view.js';
-import { modulePicture, emptyPicture, scrapPicture, nodePicture, slotPicture } from './art.js';
+import { modulePicture, emptyPicture, scrapPicture, nodePicture, slotPicture, roomPicture } from './art.js';
 import { sfx } from './sounds.js';
 
 addIcons({
@@ -31,7 +33,8 @@ addIcons({
   up: 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z',
 });
 const SET_KEY = 'warp.settings', SAVE_KEY = 'warp.save', RUN_KEY = 'warp.run';
-const settings = loadSettings(SET_KEY, { vol: 0.6, music: 0.4, haptic: true });
+// autopause: the fight stops by itself when a weapon is charged and not aimed
+const settings = loadSettings(SET_KEY, { vol: 0.6, music: 0.4, haptic: true, autopause: false });
 // wins, runs: counted; best: the furthest sector reached (1…); fights: fights fought in all (for the first hints)
 const progress = { wins: 0, runs: 0, best: 1, fights: 0, ...load(SAVE_KEY, 1, {}) };
 const saveSettings = () => save(SET_KEY, settings);
@@ -40,93 +43,169 @@ initAudio(settings);
 const query = new URLSearchParams(location.search);
 
 // ---------- the game ----------
-// home; map, reward, yard, over — the screens between the fights; fight; pause (only in a fight: its menu has no
-// "start over" — a run is a quarter of an hour, not to be lost by a slip of the finger)
-let mode = 'home', run = null, fight = null, time = 0, acc = 0, bot = null, shown = {}, hint = 0, steered = false;
-// the lane the finger wants: the ship steps there a lane at a time, one lane every MOVE_T seconds
-let want = null, stepAt = 0;
-const MOVE_T = 0.07;
-const goodRun = (r) => r && r.v === 1 && r.slots && r.map && ['map', 'fight', 'reward', 'yard'].includes(r.phase) ? r : null;
+// home; map, reward, yard, over — the screens between the fights; fight; pause (the menu; only in a fight: it has
+// no "start over" — a run is a quarter of an hour, not to be lost by a slip of the finger)
+let mode = 'home', run = null, fight = null, time = 0, acc = 0, bot = null, shown = {}, hint = 0, aimed = false;
+// in a fight: the picked card (a weapon's index, 'hack', or null), and the pause of the fight itself
+let sel = null, held = false;
+const goodRun = (r) => r && r.v === 2 && r.slots && r.map && ['map', 'fight', 'reward', 'yard'].includes(r.phase) ? r : null;
 run = goodRun(load(RUN_KEY, 1, null));
 const saveRun = () => { if (run && !solo) save(RUN_KEY, run); };
 const newSeed = () => (query.has('seed') ? Number(query.get('seed')) : Math.floor(Math.random() * 4294967296)) >>> 0;
-if (query.has('bot')) import('./bot.js').then((m) => { bot = m.makeBot(query.get('bot') || 'ace'); });
+if (query.has('bot')) import('./bot.js').then((m) => { bot = m.makeBot(query.get('bot') || 'smart'); });
 // ?fight=<kind>&depth=N&build=<module ids, a slot's level after a dot>: one fight with a given ship, for the checks
 let solo = null;
 if (query.has('fight')) {
-  const ship = { weapon: { ...START.weapon }, engine: { ...START.engine }, shield: { ...START.shield }, aux: [] };
+  const ship = { weapons: [], shield: { ...START.shield }, engine: { ...START.engine }, aux: [], reactor: Number(query.get('reactor')) || 8, missiles: 8 };
   for (const part of (query.get('build') || '').split(',').filter(Boolean)) {
     const [id, lvl] = part.split('.');
     if (!MODULES[id]) continue;
-    const m = { id, lvl: Math.min(MAX_LVL, Number(lvl) || 1) };
-    if (MODULES[id].slot === 'aux') ship.aux.push(m); else ship[MODULES[id].slot] = m;
+    const m = { id, lvl: Math.min(MAX_LVL, Number(lvl) || 1) }, slot = MODULES[id].slot;
+    if (slot === 'aux') ship.aux.push(m); else if (slot === 'weapon') ship.weapons.push(m); else ship[slot] = m;
   }
+  if (!ship.weapons.length) ship.weapons = START.weapons.map((w) => ({ ...w }));
   solo = { seed: newSeed(), type: query.get('fight'), depth: Number(query.get('depth')) || 0, ship };
 }
-const lookOf = () => {
-  const s = fight ? fight : run ? run.slots : START;
-  return { weapon: s.weapon.id, weaponLvl: s.weapon.lvl, engine: s.engine.id, shield: s.shield.id };
-};
 
 // ---------- screen ----------
 let c = null;
 const view = createView();
 const quality = new Quality();
 let mapLines = () => {};
+const panelH = () => ($('panel').hidden ? 210 : $('panel').getBoundingClientRect().height);
 function resize() {
   c = makeCanvas(document.body, c, { quality: quality.value });
-  view.layout(c, win);
+  view.layout(c, win, panelH());
+  document.documentElement.style.setProperty('--panel', panelH() + 'px');
   requestAnimationFrame(() => mapLines());
 }
 initShell({ resize });
 const perf = perfStrip();
 for (const id of ['nutHud', 'nutMap', 'nutSkip', 'nutYard']) $(id).src = scrapPicture(64);
+for (const id of ['ammoPic', 'ammoYardPic']) $(id).src = modulePicture('missile', 64);
+for (const id of ['rxPic', 'rxYardPic']) $(id).src = roomPicture('reactor', 64, '#ffcf4a');
+for (const el of document.querySelectorAll('.pw')) el.querySelector('img').src = roomPicture(el.dataset.room, 64);
+view.setWords({ miss: t('fx.miss') });
 
-// hull and shield cells: <i> blocks, rebuilt only when the numbers change
-function pips(el, hull, hullMax, cells = 0, max = 0) {
-  const key = `${hull}/${hullMax}/${cells}/${max}`;
+// hull cells: <i> blocks, rebuilt only when the numbers change
+function pips(el, hull, hullMax) {
+  const key = `${hull}/${hullMax}`;
   if (el.dataset.k === key) return;
   el.dataset.k = key;
   let h = '';
   for (let i = 0; i < hullMax; i++) h += `<i class="${i < hull ? 'h' : ''}"></i>`;
-  if (max) { h += '<i class="gap"></i>'; for (let i = 0; i < max; i++) h += `<i class="${i < cells ? 's' : ''}"></i>`; }
   el.innerHTML = h;
-  el.setAttribute('aria-label', `${t('a11y.hull')} ${hull}/${hullMax}` + (max ? `, ${t('a11y.shield')} ${cells}/${max}` : ''));
+  el.setAttribute('aria-label', `${t('a11y.hull')} ${hull}/${hullMax}`);
 }
+
+// ---------- the panel of a fight ----------
+// the cards: one for every weapon, and one for the hack (aimed like a weapon)
+function buildPanel() {
+  const host = $('cards'), me = fight.me;
+  host.innerHTML = '';
+  const card = (id, i) => {
+    const el = document.createElement('div');
+    el.className = 'wcard'; el.dataset.i = String(i);
+    el.innerHTML = `<button class="aim" aria-label="${modName(id)}"><span class="top"><img class="mi" alt="" src="${modulePicture(id, 64)}"><span class="nm">${modName(id)}</span></span><span class="ch"><i></i></span></button>` +
+      `<span class="n">${typeof i === 'number' ? i + 1 : me.weps.length + 1}</span><img class="tg" alt="">` + (typeof i === 'number' ? `<button class="bolt" aria-label="${t('a11y.power')}">⚡</button>` : '');
+    el.querySelector('.aim').addEventListener('click', () => pick(i));
+    el.querySelector('.bolt')?.addEventListener('click', () => { if (fight.toggle(i)) { sfx.power(fight.me.weps[i].on); flush(); } else shakeEl(el); });
+    host.append(el);
+  };
+  me.weps.forEach((w, i) => card(w.id, i));
+  if (me.aux.some((a) => a.id === 'hack')) { card('hack', 'hack'); cardOf('hack').classList.add('nob'); }
+  host.classList.toggle('many', host.children.length >= 4);
+  $('btnBoost').hidden = me.en.id !== 'afterburner';
+  $('btnBoost').querySelector('img').src = modulePicture('afterburner', 64);
+  $('btnCloak').hidden = !me.aux.some((a) => a.id === 'cloak');
+  $('btnCloak').querySelector('img').src = modulePicture('cloak', 64);
+  $('ammoPill').hidden = !me.weps.some((w) => w.id === 'missile');
+  shown = {};
+}
+const cardOf = (i) => $('cards').querySelector(`.wcard[data-i="${i}"]`);
+// a card picked: the next tap on a room of the enemy aims it; a second tap on it holds the weapon
+function pick(i) {
+  if (!playing()) return;
+  if (sel === i) {
+    if (i === 'hack') fight.aimHack(null); else fight.aim(i, null);
+    sel = null; sfx.tap();
+    return;
+  }
+  sel = i; sfx.tap();
+}
+function aimAt(room) {
+  if (sel === null) return false;
+  const ok = sel === 'hack' ? fight.aimHack(room) : fight.aim(sel, room);
+  if (ok) { sfx.aim(); aimed = true; }
+  sel = null;
+  return ok;
+}
+function setCls(el, cls, on) { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); }
+// what the panel shows, updated every frame (only what has changed is written)
 function hud() {
-  const f = fight, e = f.engine;
-  pips($('pips'), f.hull, f.hullMax, f.shield.cells, f.shield.max);
-  if (f.scrap !== shown.scrap) { shown.scrap = f.scrap; $('scrapN').textContent = String(f.scrap); }
-  const p = Math.round(f.progress() * 200) / 200;
-  if (p !== shown.p) { shown.p = p; $('barFill').style.width = p * 100 + '%'; }
-  const cd = e.act > 0 ? 1 : Math.round((e.cd / shown.cdMax) * 40) / 40;
-  if (cd !== shown.cd) { shown.cd = cd; $('btnAct').style.setProperty('--cd', String(cd)); $('btnAct').classList.toggle('ready', cd === 0); }
-  const can = f.canLeave();
-  if (can !== shown.jump) { shown.jump = can; $('btnJump').hidden = !can; }
+  const f = fight, me = f.me;
+  me.weps.forEach((w, i) => {
+    const el = cardOf(i);
+    if (!el) return;
+    const k = Math.round((w.charge / w.cd) * 50) / 50;
+    if (shown['c' + i] !== k) { shown['c' + i] = k; el.querySelector('.ch i').style.width = k * 100 + '%'; }
+    setCls(el, 'off', !w.pow); setCls(el, 'ready', w.pow && w.charge >= w.cd); setCls(el, 'aimed', !!w.tg); setCls(el, 'sel', sel === i);
+    if (shown['t' + i] !== w.tg) { shown['t' + i] = w.tg; if (w.tg) el.querySelector('.tg').src = roomPicture(w.tg, 48, '#ffcf4a'); }
+  });
+  const hk = me.aux.find((a) => a.id === 'hack'), el = cardOf('hack');
+  if (hk && el) {
+    const k = Math.round((1 - hk.cd / L(TUNE.hack.cd, hk.lvl)) * 50) / 50;
+    if (shown.ch !== k) { shown.ch = k; el.querySelector('.ch i').style.width = k * 100 + '%'; }
+    setCls(el, 'ready', hk.cd <= 0); setCls(el, 'aimed', !!hk.tg); setCls(el, 'sel', sel === 'hack');
+    if (shown.th !== hk.tg) { shown.th = hk.tg; if (hk.tg) el.querySelector('.tg').src = roomPicture(hk.tg, 48, '#ffcf4a'); }
+  }
+  for (const pw of document.querySelectorAll('.pw')) {
+    const room = pw.dataset.room, Rm = me.rooms[room], key = `${Rm.cap}/${Rm.dmg}/${me.pow[room]}/${me.want[room]}/${Rm.ion > 0}`;
+    if (pw.dataset.k === key) continue;
+    pw.dataset.k = key;
+    let h = '';
+    for (let i = 0; i < Rm.cap; i++) h += `<i class="${i >= Rm.cap - Rm.dmg ? 'br' : i < me.pow[room] ? (Rm.ion > 0 ? 'ion' : 'on') : ''}"></i>`;
+    pw.querySelector('.cells').innerHTML = h;
+  }
+  const free = me.rooms.reactor.cap - wantSum(me);   // (the cells still free to give: the same rule as − and +)
+  if (shown.rx !== free) { shown.rx = free; $('rxN').textContent = String(free); setCls($('rx'), 'full', free <= 0); }
+  if (f.scrapWon !== shown.scrap && f.won) { shown.scrap = f.scrapWon; }
+  if (me.ammo !== shown.ammo) { shown.ammo = me.ammo; $('ammoN').textContent = String(me.ammo); }
+  const jumpK = Math.round(me.jump * 50) / 50, canJ = f.type !== 'boss';
+  if (shown.jump !== jumpK || shown.canJ !== canJ) {
+    shown.jump = jumpK; shown.canJ = canJ;
+    $('btnJump').hidden = !canJ; $('jumpFill').style.width = jumpK * 100 + '%'; setCls($('btnJump'), 'ready', jumpK >= 1);
+    $('jumpN').textContent = jumpK >= 1 ? '' : Math.round(jumpK * 100) + '%';
+  }
+  const btn = (b, cd, max, active) => { const k = active ? 0 : Math.round((cd / max) * 40) / 40; b.style.setProperty('--cd', String(k)); setCls(b, 'ready', k === 0 && !active); setCls(b, 'on', active); };
+  if (me.en.id === 'afterburner') btn($('btnBoost'), me.boostCd, L(TUNE.afterburner.cd, me.en.lvl), me.boost > 0);
+  const ck = me.aux.find((a) => a.id === 'cloak');
+  if (ck) btn($('btnCloak'), ck.cd, L(TUNE.cloak.cd, ck.lvl), me.cloak > 0);
+  setCls($('btnHold'), 'held', held);
 }
 // what the rules have just reported: drawn and heard
 function flush() {
-  for (const e of fight.events) { view.onEvent(e); sfx[e.type]?.(e); }
+  for (const e of fight.events) {
+    view.onEvent(e); sfx[e.type]?.(e);
+    if (e.type === 'ready' && e.side === 0 && e.wi != null && settings.autopause && !bot && !fight.me.weps[e.wi].tg) held = true;
+  }
   fight.events.length = 0;
-}
-function steerStep() {
-  if (want == null || want === fight.lane || fight.t < stepAt) return;
-  fight.go(Math.sign(want - fight.lane));
-  stepAt = fight.t + MOVE_T;
 }
 function update(dt) {
   time += dt;
   if (mode !== 'fight') return;
   acc = Math.min(acc + dt, 0.1);
+  if (held && !fight.ending) acc = 0;
   while (acc >= STEP && fight && !fight.over) {
     acc -= STEP;
-    if (bot) bot(fight); else steerStep();
+    if (bot) bot(fight);
     flush();
     fight.step();
     flush();
+    if (held && !fight.ending) break;
   }
   hud();
-  hint += ((progress.fights < 2 && !steered && !bot ? 1 : 0) - hint) * Math.min(1, dt * 4);
+  hint += ((progress.fights < 2 && !aimed && !bot ? 1 : 0) - hint) * Math.min(1, dt * 4);
   $('hint').style.opacity = String(hint);
   if (fight.over) endFight();
 }
@@ -134,7 +213,8 @@ loop((dt, now) => {
   const t0 = performance.now();
   if (mode !== 'pause') update(dt);
   const live = mode === 'fight' || mode === 'pause';
-  view.draw(c, live ? fight : null, mode === 'pause' ? 0 : dt, { time, look: mode === 'map' ? null : lookOf(), idleY: mode === 'home' ? 0.38 : 0.14 });
+  const still = mode === 'pause' || (live && held && !fight.ending);
+  view.draw(c, live ? fight : null, still ? 0 : dt, { time, look: mode !== 'map' && mode !== 'reward' && mode !== 'yard', idleY: mode === 'home' ? 0.36 : 0.2, sel: live && sel !== null, held: live && held });
   if (perf) perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION);
   const work = performance.now() - t0;
   if (perf) perf.frame(now, work);
@@ -142,37 +222,33 @@ loop((dt, now) => {
   loop.prev = now;
 });
 
-// ---------- input: a finger puts the ship into the lane above it (a second finger is the maneuver); on a keyboard
-// the arrows or A and D step, the space bar is the maneuver ----------
-let drag = null;
-const playing = () => mode === 'fight' && !bot && !fight.over;
-function act() { if (playing() && fight.act()) { steered = true; flush(); } }
+// ---------- input ----------
+const playing = () => mode === 'fight' && !fight.over && !fight.ending;
 document.addEventListener('pointerdown', (e) => {
   if (!playing() || e.target !== c.cv) return;
-  if (drag) { act(); return; }
-  drag = { id: e.pointerId };
-  want = view.laneAt(e.clientX);
-  steered = true;
+  const room = view.roomAt(e.clientX, e.clientY);
+  if (sel !== null) { if (!room || !aimAt(room)) sel = null; return; }
 });
-document.addEventListener('pointermove', (e) => {
-  if (!drag || e.pointerId !== drag.id || !playing()) return;
-  want = view.laneAt(e.clientX);
-});
-for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, (e) => { if (drag && e.pointerId === drag.id) drag = null; });
-$('btnAct').addEventListener('pointerdown', (e) => { e.preventDefault(); act(); });
 document.addEventListener('contextmenu', (e) => { if (mode === 'fight') e.preventDefault(); });
-function key(dir) {
-  if (!playing()) return;
-  want = null;
-  if (fight.go(dir)) { steered = true; flush(); }
+function hold() { if (!playing()) return; held = !held; sfx.hold(held); hud(); }
+$('btnHold').addEventListener('click', hold);
+for (const pw of document.querySelectorAll('.pw')) {
+  const room = pw.dataset.room;
+  pw.querySelector('.up').addEventListener('click', () => { if (!playing()) return; if (fight.power(room, 1)) sfx.power(true); else { shakeEl(pw); shakeEl($('rx')); } });
+  pw.querySelector('.dn').addEventListener('click', () => { if (!playing()) return; if (fight.power(room, -1)) sfx.power(false); else shakeEl(pw); });
 }
+$('btnBoost').addEventListener('click', () => { if (playing() && fight.press('afterburner')) flush(); else shakeEl($('btnBoost')); });
+$('btnCloak').addEventListener('click', () => { if (playing() && fight.press('cloak')) flush(); else shakeEl($('btnCloak')); });
+$('btnJump').addEventListener('click', () => { if (playing() && fight.jump()) flush(); else shakeEl($('btnJump')); });
+// on a keyboard: 1–4 pick a card, Q W E R aim it at the shield, weapons, engine, reactor; the space bar pauses
+const KEY_ROOM = { KeyQ: 'shield', KeyW: 'weapons', KeyE: 'engine', KeyR: 'reactor' };
 document.addEventListener('keydown', (e) => {
   if (anySheetOpen()) return;
   if (mode === 'fight') {
     const k = e.code;
-    if (k === 'ArrowLeft' || k === 'KeyA') key(-1);
-    else if (k === 'ArrowRight' || k === 'KeyD') key(1);
-    else if (k === 'Space' || k === 'ArrowUp' || k === 'KeyW' || k === 'ArrowDown' || k === 'KeyS') { e.preventDefault(); if (!e.repeat) act(); }
+    if (k === 'Space') { e.preventDefault(); if (!e.repeat) hold(); }
+    else if (/^Digit[1-4]$/.test(k)) { const i = Number(k.slice(5)) - 1; if (i < fight.me.weps.length) pick(i); else if (i === fight.me.weps.length && fight.me.aux.some((a) => a.id === 'hack')) pick('hack'); }
+    else if (KEY_ROOM[k]) aimAt(KEY_ROOM[k]);
     else if (k === 'Escape' || k === 'KeyP') pause();
     return;
   }
@@ -187,13 +263,13 @@ document.addEventListener('keydown', (e) => {
 // ---------- the ship's modules on the screens ----------
 const lvDots = (lvl) => `<span class="lv">${Array.from({ length: MAX_LVL }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
 const modName = (id) => t('m.' + id);
-// the ship's row: a tile and the slot's level for each of the five slots; a tap on a tile tells about the module
+// the ship's row: a tile and the slot's level for each of the seven slots; a tap on a tile tells about the module
 function shipRow(el) {
   el.innerHTML = '';
   for (const key of R.SLOT_KEYS) {
     const s = run.slots[key], b = document.createElement('button');
     b.className = 'slot';
-    b.setAttribute('aria-label', s.id ? modName(s.id) : t('slot.aux'));
+    b.setAttribute('aria-label', s.id ? modName(s.id) : t('slot.' + R.slotOf(key)));
     b.innerHTML = `<img alt="" src="${s.id ? modulePicture(s.id) : emptyPicture()}">${lvDots(s.lvl)}`;
     if (s.id) b.addEventListener('click', () => { sfx.tap(); showInfo(s.id, s.lvl); }); else b.disabled = true;
     el.append(b);
@@ -203,7 +279,7 @@ const infoSheet = sheet('infoSheet', { cls: 'info' });
 function showInfo(id, lvl) {
   const card = infoSheet.card;
   card.innerHTML = `<img class="big" alt="" src="${modulePicture(id, 192)}"><h2>${modName(id)}</h2><span class="sub">${t('slot.' + MODULES[id].slot)}</span>
-    <p>${t(`m.${id}.d`)}</p><p class="l2">${lvDots(2)} ${t(`m.${id}.2`)}</p>`;
+    <p>${t(`m.${id}.d`)}</p><p class="l2">${lvDots(MAX_LVL)} ${t(`m.${id}.2`)}</p>`;
   card.querySelector('.l2').classList.toggle('have', lvl >= 2);
   card.append(doneButton(() => infoSheet.close()));
   infoSheet.show();
@@ -217,15 +293,15 @@ function modRow(id, { tag = 'div', sub = '', text = null, more = null } = {}) {
   return el;
 }
 const nut = () => `<img alt="" src="${scrapPicture(64)}">`;
-function shake(el) { sfx.no(); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
-// which auxiliary a new one replaces when both slots are taken: the one tapped in a small sheet
+function shakeEl(el) { sfx.no(); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+// which module a new one replaces when all the slots of its kind are taken: the one tapped in a small sheet
 const auxSheet = sheet('auxSheet', {});
-function pickAux(id, then) {
-  if (MODULES[id].slot !== 'aux' || !run.slots.aux0.id || !run.slots.aux1.id) { then(0); return; }
+function pickSlot(id, then) {
+  if (!R.mustReplace(run, id)) { then(0); return; }
   const card = auxSheet.card;
   card.innerHTML = `<h2>${modName(id)} ⇄</h2>`;
-  [0, 1].forEach((i) => {
-    const b = modRow(run.slots['aux' + i].id, { tag: 'button' });
+  R.KEYS_OF[MODULES[id].slot].forEach((key, i) => {
+    const b = modRow(run.slots[key].id, { tag: 'button' });
     b.addEventListener('click', () => { auxSheet.close(); then(i); });
     card.append(b);
   });
@@ -237,12 +313,12 @@ const screens = ['home', 'map', 'reward', 'yard', 'pause', 'over'];
 function showScreen(id) {
   for (const s of screens) $(s).hidden = s !== id;
   const live = id === null || id === 'pause';
-  for (const el of ['hud', 'bar']) $(el).hidden = !live;
+  for (const el of ['hud', 'panel']) $(el).hidden = !live;
   $('hint').hidden = !live || progress.fights >= 2 || !!bot;
   if (!live) $('goal').hidden = true;
 }
 function showHome() {
-  mode = 'home'; fight = null; drag = null;
+  mode = 'home'; fight = null;
   showScreen('home');
   $('winsN').textContent = String(progress.wins);
   $('bestN').textContent = String(progress.best);
@@ -331,21 +407,21 @@ function showMap() {
 
 function startFight(spec) {
   if (!spec) return;
-  mode = 'fight'; fight = new Fight(spec); acc = 0; drag = null; want = null; stepAt = 0; steered = false; shown = { cdMax: 1 };
+  mode = 'fight'; fight = new Fight(spec); acc = 0; sel = null; held = false; aimed = false;
   view.clear();
-  shown.cdMax = Math.max(0.1, L(TUNE[fight.engine.id].cd, fight.engine.lvl));
-  $('actPic').src = modulePicture(fight.engine.id);
-  $('bar').classList.toggle('boss', spec.type === 'boss' || spec.type === 'elite');
-  $('bar').style.visibility = spec.type === 'salvage' ? 'hidden' : '';
   showScreen(null);
+  buildPanel();
+  resize();
   const goal = $('goal');
-  goal.textContent = t('goal.' + spec.type);
-  goal.hidden = true; void goal.offsetWidth; goal.hidden = false;
+  goal.textContent = has('goal.' + spec.type) ? t('goal.' + spec.type) : '';
+  goal.hidden = true; void goal.offsetWidth; goal.hidden = !goal.textContent;
+  $('scrapN').textContent = String(run && !solo ? run.scrap : 0);
   hud();
 }
 function endFight() {
   const res = fight.result();
   progress.fights++;
+  sel = null; held = false;
   if (solo) { saveProgress(); showHome(); return; }
   R.finish(run, res);
   if (run.phase === 'won') { progress.wins++; sfx.victory(); }
@@ -359,9 +435,9 @@ function showReward() {
   const host = $('offers');
   host.innerHTML = '';
   for (const id of run.offers) {
-    const key = R.slotFor(run, id), old = run.slots[key].id;
-    const b = modRow(id, { tag: 'button', sub: `${t('slot.' + MODULES[id].slot)}${old && MODULES[id].slot !== 'aux' ? ' · ⇄ ' + modName(old) : ''}` });
-    b.addEventListener('click', () => pickAux(id, (aux) => { sfx.fit(); R.take(run, id, aux); route(); }));
+    const key = R.slotFor(run, id), old = run.slots[key].id, one = R.KEYS_OF[MODULES[id].slot].length === 1;
+    const b = modRow(id, { tag: 'button', sub: `${t('slot.' + MODULES[id].slot)}${old && one ? ' · ⇄ ' + modName(old) : ''}` });
+    b.addEventListener('click', () => pickSlot(id, (which) => { sfx.fit(); R.take(run, id, which); route(); }));
     host.append(b);
   }
   $('skipN').textContent = '+' + R.PRICE.skip;
@@ -378,6 +454,12 @@ function drawYard() {
   pips($('yardPips'), run.hull, run.hullMax);
   $('repairN').innerHTML = `${nut()}${R.PRICE.repair}`;
   $('btnRepair').disabled = run.hull >= run.hullMax;
+  $('rxYard').textContent = String(run.reactor);
+  const rp = R.reactorPrice(run);
+  $('reactorN').innerHTML = rp ? `${nut()}${rp}` : '';
+  $('btnReactor').disabled = !rp;
+  $('ammoYard').textContent = String(run.missiles);
+  $('ammoPrice').innerHTML = `${nut()}${R.PRICE.missiles}`;
   const slots = $('yardSlots');
   slots.innerHTML = '';
   for (const key of R.SLOT_KEYS) {
@@ -389,25 +471,27 @@ function drawYard() {
       more = document.createElement('button');
       more.className = 'buy'; more.setAttribute('aria-label', t('a11y.upgrade'));
       more.innerHTML = `${icon('up')}${nut()}${price}`;
-      more.addEventListener('click', () => { if (R.buyLevel(run, key)) { sfx.buy(); saveRun(); drawYard(); } else shake(more); });
+      more.addEventListener('click', () => { if (R.buyLevel(run, key)) { sfx.buy(); saveRun(); drawYard(); } else shakeEl(more); });
     }
     slots.append(modRow(s.id, { sub: `${t('slot.' + R.slotOf(key))} ${lvDots(s.lvl)}`, text: price ? `→ ${t(`m.${s.id}.2`)}` : t(`m.${s.id}.2`), more }));
   }
   const stock = $('yardStock');
   stock.innerHTML = '';
-  for (const id of run.stock) {   // (a third auxiliary asks first which one it replaces)
+  for (const id of run.stock) {   // (a module whose slots are all taken asks first which one it replaces)
     const b = document.createElement('button');
     b.className = 'buy'; b.setAttribute('aria-label', modName(id));
     b.innerHTML = `${nut()}${R.PRICE.module}`;
     b.addEventListener('click', () => {
-      if (run.scrap < R.PRICE.module) { shake(b); return; }
-      pickAux(id, (aux) => { if (R.buyModule(run, id, aux)) { sfx.fit(); saveRun(); drawYard(); } });
+      if (run.scrap < R.PRICE.module) { shakeEl(b); return; }
+      pickSlot(id, (which) => { if (R.buyModule(run, id, which)) { sfx.fit(); saveRun(); drawYard(); } });
     });
     stock.append(modRow(id, { more: b }));
   }
 }
-$('btnRepair').addEventListener('click', () => { if (R.repair(run)) { sfx.buy(); saveRun(); drawYard(); } else shake($('btnRepair')); });
-on('btnReroll', () => { if (R.reroll(run)) { sfx.tap(); saveRun(); drawYard(); } else shake($('btnReroll')); });
+$('btnRepair').addEventListener('click', () => { if (R.repair(run)) { sfx.buy(); saveRun(); drawYard(); } else shakeEl($('btnRepair')); });
+$('btnReactor').addEventListener('click', () => { if (R.buyReactor(run)) { sfx.buy(); saveRun(); drawYard(); } else shakeEl($('btnReactor')); });
+$('btnAmmo').addEventListener('click', () => { if (R.buyMissiles(run)) { sfx.buy(); saveRun(); drawYard(); } else shakeEl($('btnAmmo')); });
+on('btnReroll', () => { if (R.reroll(run)) { sfx.tap(); saveRun(); drawYard(); } else shakeEl($('btnReroll')); });
 on('btnBoss', () => { sfx.jump(); startFight(R.toBoss(run)); saveRun(); });
 
 function showOver() {
@@ -423,9 +507,9 @@ function showOver() {
 }
 function pause() {
   if (mode !== 'fight') return;
-  mode = 'pause'; drag = null; showScreen('pause');
+  mode = 'pause'; sel = null; showScreen('pause');
 }
-function resume() { mode = 'fight'; acc = 0; showScreen(null); shown = { cdMax: shown.cdMax }; }
+function resume() { mode = 'fight'; acc = 0; showScreen(null); shown = {}; resize(); }
 // home: the run stays saved (the fight being fought starts again when one comes back)
 function goHome() { if (mode === 'over') run = null; showHome(); }
 on('btnPlay', play);
@@ -434,7 +518,7 @@ let armed = 0;
 on('btnNew', () => {
   const b = $('btnNew');
   if (b.classList.contains('arm')) { clearTimeout(armed); b.classList.remove('arm'); newRun(); return; }
-  shake(b); b.classList.add('arm');
+  shakeEl(b); b.classList.add('arm');
   armed = setTimeout(() => b.classList.remove('arm'), 3000);
 });
 on('btnPause', pause);
@@ -444,14 +528,18 @@ on('btnMapHome', goHome);
 on('btnYardHome', goHome);
 on('btnOverAgain', () => { run = null; play(); });
 on('btnOverHome', goHome);
-on('btnJump', () => { if (playing() && fight.leave()) sfx.jump(); });
 const langs = langSheet({ beforeReload: () => { saveProgress(); saveRun(); } });
-const sets = settingsSheet(settings, { save: saveSettings, preview: sfx.tap });
+const autoRow = () => {
+  const row = switchRow('pause', t('a11y.autopause'), () => settings.autopause, (v) => { settings.autopause = v; saveSettings(); });
+  row.querySelector('.gap').textContent = t('a11y.autopause');
+  return row;
+};
+const sets = settingsSheet(settings, { save: saveSettings, preview: sfx.tap, rows: [autoRow()] });
 on('btnLang', () => langs.open());
 on('btnSet', () => sets.open());
 on('btnPauseSet', () => sets.open());
-$('hint').innerHTML = ['hint.move', 'hint.fire', 'hint.red'].map((k) => `<span>${t(k)}</span>`).join('');
-// opened inside the hub: a button back to it; the phone's "back" (hubnav.js): in a fight — the pause, on the screens
+$('hint').innerHTML = ['hint.aim', 'hint.volley', 'hint.pause'].map((k) => `<span>${k === 'hint.pause' ? icon('pause') + ' ' : ''}${t(k)}</span>`).join('');
+// opened inside the hub: a button back to it; the phone's "back" (hubnav.js): in a fight — the menu, on the screens
 // between the fights — the game's home screen (the run is saved), on the home screen — out to the hub
 $('btnHub').hidden = !IN_HUB;
 $('btnHub').addEventListener('click', (e) => { e.preventDefault(); toHub(); });
@@ -462,4 +550,4 @@ versionLabel($('home'), VERSION);
 document.title = t('app.name');
 showHome();
 // for the browser checks
-window.__warp = { get mode() { return mode; }, get run() { return run; }, get fight() { return fight; }, progress, R, save: saveRun, lanes: LANES, spot: (lane, row = 2) => view.spot(lane, row) };
+window.__warp = { get mode() { return mode; }, get run() { return run; }, get fight() { return fight; }, get held() { return held; }, get sel() { return sel; }, progress, R, save: saveRun, spot: (side, room) => view.spot(side, room), rooms: ROOMS };

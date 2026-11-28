@@ -1,4 +1,4 @@
-"""Draws the game's icons with the game's own drawing (view.js): pwpy tools/icons.py [game-kit checkout]
+"""Draws the game's icons with the ship of the 0.1–0.3 fights (drawShip of view.js up to v0.3.0; the duel's view.js has no such function — to redraw, take view.js from the tag v0.3.0): pwpy tools/icons.py [game-kit checkout]
 
 The ship flying up through space, full bleed (the icons are maskable: the picture keeps inside the middle 80 %,
 which every launcher shape keeps). Writes public/icons/*.png.

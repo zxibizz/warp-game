@@ -1,81 +1,68 @@
-// A pilot for the tests, the balance runs and ?bot. For every lane it counts what will arrive there and when (shots
-// flying down, lines of fire being lit, things falling), and steps towards the lane it can stand in — one that also
-// has something to shoot at or scrap coming down. Three skills: an ace sees a shot at once and steps ten times a
-// second; a novice notices it 0.4 s late, steps four times a second and looks less far ahead.
-import { LANES, STEP } from './base.js';
-import { ENEMIES } from './enemies.js';
+// A player for the tests, the balance runs and ?bot. Three skills:
+// - smart: holds its weapons until all are charged and fires them as one volley (the ion and the lasers at the
+//   shield while it stands, then at the weapons), presses the cloak or the afterburner as a volley is about to land,
+//   jumps away from a lost cause;
+// - mid: the same aims, but every weapon fires the moment it is charged (no volleys);
+// - lazy: every weapon aimed once at a room of its own and left to fire, no buttons, no power touched.
+import { ROOMS } from './base.js';
+import { TUNE, L } from './modules.js';
 
-export const SKILLS = {
-  ace: { react: 0.05, move: 0.1, look: 1.5 },
-  mid: { react: 0.22, move: 0.17, look: 1.2 },
-  novice: { react: 0.4, move: 0.25, look: 0.9 },
-};
+export const SKILLS = ['smart', 'mid', 'lazy'];
 
-// when things arrive in each lane: lists of [from, to] seconds from now
-function arrivals(f, S) {
-  const at = [[], [], [], [], []];
-  for (const b of f.eb) if (!b.dead && f.t - b.born >= S.react) { const t = (b.y - 0.4) / (b.v * f.slow); at[b.lane].push([t - 0.03, t + 0.8 / (b.v * f.slow)]); }
-  for (const e of f.enemies) {
-    if (e.dead || e.gone) continue;
-    if (e.fall) { const t = (e.y - 0.45) / (e.fall * f.slow); at[e.lane].push([t - 0.03, t + 1.15 / (e.fall * f.slow)]); }
-    else if (e.kind === 'kamikaze' && e.st === 1) { const t = e.w / (f.pace * f.slow) + (e.y - 0.45) / (9 * f.slow); at[e.lane].push([t - 0.1, t + 0.3 / f.slow]); }
-  }
-  for (const b of f.beams) if (b.warn0 - b.warn >= S.react || b.warn <= 0) at[b.lane].push([Math.max(0, b.warn) / f.slow - 0.03, (Math.max(0, b.warn) + b.fire) / f.slow + 0.03]);
-  return at;
+// where a weapon goes now
+function target(f, w) {
+  const foe = f.foe, shieldUp = foe.rooms.shield.cap - foe.rooms.shield.dmg > 0;
+  if (w.id === 'ion') return 'shield';
+  if (w.id === 'missile') return foe.rooms.shield.cap >= 2 && shieldUp ? 'shield' : 'weapons';
+  if (w.id === 'beam') return 'weapons';
+  return shieldUp ? 'shield' : 'weapons';
 }
-// how many of a lane's arrivals fall into the time the ship is there
-const hitsIn = (list, from, to) => { let n = 0; for (const [a, b] of list) if (a < to && b > from) n++; return n; };
 
-export function makeBot(skill = 'ace', { greed = 30 } = {}) {
-  const S = SKILLS[skill] ?? SKILLS.ace;
-  let moveAt = 0, thinkAt = 0, goal = 2, last = null;
+export function makeBot(skill = 'smart') {
   return function bot(f) {
-    if (f !== last) { last = f; moveAt = thinkAt = 0; goal = f.lane; }   // (a new fight starts its clock at 0)
-    if (f.lost || f.winning) return;
-    if (f.t >= thinkAt) {
-      thinkAt = f.t + 0.05;
-      const at = arrivals(f, S);
-      let best = f.lane, bs = 1e9, here = 0;
-      for (let lane = 0; lane < LANES; lane++) {
-        // the way there: each lane on the way for one step's time, the last one until the end of the look ahead
-        const d = Math.abs(lane - f.lane), dir = Math.sign(lane - f.lane);
-        // (in the lane it ends in only what comes at once counts as a hit: from what comes later it can still step
-        // away — but a lane with less coming is the better one)
-        // The first step is made at once, each next one a step's time later.
-        let cost = 0;
-        const from = Math.max(0, d - 1) * S.move, stay = from + S.move + S.react + 0.12;
-        for (let k = 1; k < d; k++) cost += 10 * hitsIn(at[f.lane + dir * k], (k - 1) * S.move - 0.02, k * S.move + 0.05);
-        cost += 10 * hitsIn(at[lane], from - 0.02, stay) + 0.8 * hitsIn(at[lane], stay, S.look);
-        if (lane === f.lane) here = cost;
-        cost += 0.4 * d;
-        const e = f.first(lane);
-        if (e && !e.armor && !e.guard && f.weapon.id !== 'missiles') cost -= ENEMIES[e.kind].neutral ? (e.ore || ENEMIES[e.kind].loot ? 1 : 0.2) : 2.5;
-        for (const p of f.drops) if (p.lane === lane && p.y / 2.2 > d * S.move) cost -= 1.5;
-        if (cost < bs) { bs = cost; best = lane; }
-      }
-      goal = best;
-      // the maneuver: when a hit is coming whatever it does
-      if (bs >= 10 && here >= 10 && f.engine.cd <= 0 && f.engine.act <= 0) {
-        let soon = 9;
-        for (const x of at[f.lane]) soon = Math.min(soon, x[0]);
-        if (soon < 0.3) f.act();
-      }
-      if (f.canLeave() && (f.t > greed || f.hull <= 2)) f.leave();
+    if (!f.live()) return;
+    const me = f.me;
+    me.weps.forEach((w, i) => {
+      if (skill === 'lazy') { if (!w.tg) f.aim(i, ROOMS[i % ROOMS.length]); return; }
+      if (skill === 'mid') { f.aim(i, target(f, w)); return; }
+      f.aim(i, null);
+    });
+    // the smart one: a weapon that gets through the shield by itself fires at once; the rest wait until the charged
+    // ones together take more layers than the shield has (or until all are charged)
+    if (skill === 'smart') {
+      const layers = f.foe.layers, shots = (w) => L(TUNE[w.id].shots ?? 0, w.lvl);
+      const ws = me.weps.filter((w) => w.pow && !(w.id === 'missile' && me.ammo <= 0)), ready = ws.filter((w) => w.charge >= w.cd);
+      const alone = (w) => w.id === 'missile' || (w.id === 'beam' && L(TUNE.beam.power, w.lvl) > layers) || ((w.id === 'laser' || w.id === 'flak') && shots(w) > layers) || (w.id === 'ion' && layers === 0);
+      const pops = ready.reduce((n, w) => n + (w.id === 'ion' ? 1 : w.id === 'laser' || w.id === 'flak' ? shots(w) : 0), 0);
+      const all = ready.length === ws.length || pops > layers;
+      me.weps.forEach((w, i) => { if (ready.includes(w) && (all || alone(w))) f.aim(i, target(f, w)); });
     }
-    if (goal !== f.lane && f.t >= moveAt) { f.go(Math.sign(goal - f.lane)); moveAt = f.t + S.move; }
+    if (skill !== 'lazy') f.aimHack('shield');
+    // the buttons: a volley of two or more about to land
+    if (skill !== 'lazy') {
+      let soon = 0;
+      for (const q of f.shots) if (q.to === 0 && q.at - f.t < 0.35 && q.at - f.t > 0) soon += q.k === 'beam' ? q.power : q.k === 'missile' ? 2 : 1;
+      if (soon >= 2) { f.press('cloak') || f.press('afterburner'); }
+    }
+    // the jump: a chase is escaped; elsewhere the smart one flees when the hull is nearly gone
+    if (f.canJump()) {
+      const foeLeft = f.foe.hull / f.foe.hullMax;
+      if (f.type === 'chase' && (skill !== 'smart' || foeLeft > 0.2)) f.jump();
+      else if (skill === 'smart' && me.hull <= 3 && foeLeft > 0.25) f.jump();
+    }
   };
 }
 // a whole fight played by the bot
-export function playFight(Fight, spec, skill = 'ace', opts) {
-  const f = new Fight(spec), bot = makeBot(skill, opts);
-  for (let guard = 0; !f.over && guard < 400 / STEP; guard++) { bot(f); f.step(); }
+export function playFight(Fight, spec, skill = 'smart') {
+  const f = new Fight(spec), bot = makeBot(skill);
+  for (let guard = 0; !f.over && guard < 60 * 400; guard++) { bot(f); f.step(); }
   return f;
 }
 
-// A whole run played by a bot (R: the functions of run.js): fights with a pilot of `skill`, and between the fights
-// does what `plan` says — { route: 'risk' | 'safe' | 'any' (elites: sought, avoided, as it comes), take: true |
-// false (the offered modules, or scrap instead), spend: 'levels' | 'repair' | 'none' (at the shipyard) }.
-export function playRun(Fight, R, seed, skill = 'mid', plan = {}) {
+// A whole run played by a bot (R: the functions of run.js): fights with `skill`, and between the fights does what
+// `plan` says — { route: 'risk' | 'safe' | 'any' (elites: sought, avoided, as it comes), take: true | false (the
+// offered modules, or scrap instead), spend: 'levels' | 'repair' | 'none' (at the shipyard) }.
+export function playRun(Fight, R, seed, skill = 'smart', plan = {}) {
   const { route = 'any', take = true, spend = 'levels' } = plan;
   const run = R.newRun(seed);
   let guard = 0, pickN = seed;
@@ -88,11 +75,17 @@ export function playRun(Fight, R, seed, skill = 'mid', plan = {}) {
       if (route === 'risk' && elite >= 0) i = opts[elite];
       if (route === 'safe' && elite >= 0 && opts.length > 1) i = opts[(elite + 1) % opts.length];
       fight(R.enter(run, i));
-    } else if (run.phase === 'reward') R.take(run, take ? run.offers[0] : null, pickN++ % 2);
-    else if (run.phase === 'yard') {
+    } else if (run.phase === 'reward') {
+      const id = take ? run.offers[0] : null;
+      R.take(run, id, id ? R.freeOrWeakest(run, id) : 0);
+    } else if (run.phase === 'yard') {
       if (spend !== 'none') {
-        while (run.hull < run.hullMax - (spend === 'repair' ? 0 : 2) && R.repair(run));
-        if (spend === 'levels') for (const key of ['weapon', 'shield', 'engine', 'aux0', 'aux1']) if (run.slots[key].id) R.buyLevel(run, key);
+        while (run.hull < run.hullMax - (spend === 'repair' ? 0 : 4) && R.repair(run));
+        if (spend === 'levels') {
+          R.buyReactor(run);
+          for (const key of ['shield', 'w0', 'engine', 'w1', 'w2', 'aux0', 'aux1']) if (run.slots[key].id) R.buyLevel(run, key);
+          if (run.missiles < 4) R.buyMissiles(run);
+        }
         while (R.repair(run));
       }
       fight(R.toBoss(run));
