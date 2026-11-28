@@ -9,7 +9,7 @@ import * as R from '../public/run.js';
 import { playRun } from '../public/bot.js';
 import en from '../public/lang/en.js';
 
-const won = (run, scrap = 30) => R.finish(run, { won: true, hull: run.hull, scrap, time: 60, kills: 5 });
+const won = (run, scrap = 30) => R.finish(run, { won: true, hull: run.hull, scrap, time: 9, kills: 5 });
 
 test('the map: every node can be reached and leads on; a column has no kind twice; elites come late', () => {
   for (let seed = 1; seed <= 300; seed++) for (let sector = 0; sector < R.SECTORS; sector++) {
@@ -111,7 +111,7 @@ test('the bot flies: the middling one gets through the first sector, the ace win
   assert.ok(past >= 3, `the middling bot got through the first sector in ${past} runs of 4`);
   const run = playRun(Fight, R, 7919, 'ace');
   assert.equal(run.phase, 'won');
-  assert.ok(run.time / 60 > 7 && run.time / 60 < 20, `${(run.time / 60).toFixed(1)} minutes of fights`);
+  assert.ok(run.time > 70 && run.time < 180, `${run.time} turns in the run`);
 });
 
 test('words: every module, kind of node and goal has its English words', () => {

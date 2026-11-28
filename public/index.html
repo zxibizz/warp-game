@@ -46,15 +46,28 @@
   #goal { position: absolute; left: 0; right: 0; top: calc(var(--top) + 84px); text-align: center; font-weight: 800; font-size: 17px; padding: 0 20px;
     text-shadow: 0 2px 6px rgba(0, 0, 0, .7); pointer-events: none; animation: goal 3.4s both; }
   @keyframes goal { 0% { opacity: 0; translate: 0 -8px; } 10%, 80% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
-  .fab { position: absolute; bottom: calc(var(--bottom) + 22px); width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
-    background: rgba(8, 12, 30, .55); box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); touch-action: none; font-size: 40px; color: #fff; }
+  #acts { position: absolute; left: calc(var(--left) + 12px); right: calc(var(--right) + 12px); bottom: calc(var(--bottom) + 14px);
+    display: flex; align-items: center; justify-content: flex-end; gap: 9px; pointer-events: none; }
+  #acts > * { pointer-events: auto; }
+  .energy { display: flex; gap: 4px; margin-right: auto; padding: 0 10px; height: 40px; align-items: center; border-radius: 20px; background: rgba(8, 12, 30, .55); }
+  .energy i { width: 12px; height: 22px; background: rgba(255, 255, 255, .2); clip-path: polygon(45% 0, 100% 0, 62% 42%, 100% 42%, 30% 100%, 44% 56%, 0 56%); }
+  .energy i.on { background: var(--gold); }
+  .fab { position: relative; flex: none; width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(8, 12, 30, .6); box-shadow: 0 0 0 2px rgba(255, 255, 255, .55); touch-action: none; font-size: 34px; color: #fff; }
   .fab:active { transform: scale(.94); }
-  #btnAct { right: calc(var(--right) + 18px); --cd: 0; }
-  #btnAct img { width: 52px; height: 52px; opacity: calc(1 - var(--cd) * .65); }
-  #btnAct::after { content: ""; position: absolute; inset: -2px; border-radius: 50%;
-    background: conic-gradient(rgba(8, 12, 30, .7) calc(var(--cd) * 360deg), transparent 0); pointer-events: none; }
-  #btnAct.ready { box-shadow: 0 0 0 3px #7fe3ff, 0 0 18px rgba(127, 227, 255, .6); }
-  #btnJump { left: calc(var(--left) + 18px); background: var(--gold); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); animation: kit-upd 1.6s ease-in-out infinite; }
+  .fab img { width: 44px; height: 44px; }
+  .fab b { position: absolute; right: -4px; top: -6px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 11px; background: #fff; color: var(--ink);
+    font-size: 14px; line-height: 22px; text-align: center; }
+  .fab b:empty { display: none; }
+  .fab.off { box-shadow: 0 0 0 2px rgba(255, 255, 255, .2); }
+  .fab.off img, .fab.off svg { opacity: .35; }
+  #btnAct.on { box-shadow: 0 0 0 3px #7fe3ff, 0 0 18px rgba(127, 227, 255, .7); }
+  #btnAct b { background: var(--hot); color: #fff; }
+  #btnEnd { width: 66px; height: 66px; background: var(--glass); color: var(--ink); box-shadow: 0 3px 0 rgba(0, 0, 0, .35); }
+  #btnEnd.go { background: var(--cta); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); animation: pulse 1.2s ease-in-out infinite; }
+  #btnJump { background: var(--gold); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); }
+  #hint { position: absolute; left: 0; right: 0; top: calc(var(--top) + 112px); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 16px;
+    font-size: 14px; font-weight: 700; text-align: center; text-shadow: 0 1px 4px #000; pointer-events: none; opacity: .9; }
   /* between the fights: the ship's row, the map */
   .shiprow { display: flex; gap: 8px; align-items: flex-start; justify-content: center; }
   .slot { position: relative; width: 50px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -109,7 +122,8 @@
   #over.won .big { color: #c98a00; }
   .info img.big { width: 96px; height: 96px; }
   .info p { margin: 0; text-align: center; font-size: 16px; line-height: 1.3; }
-  .info .l2 { font-size: 14px; opacity: .75; display: flex; gap: 6px; align-items: center; }
+  .info .l2 { font-size: 14px; opacity: .6; display: flex; gap: 6px; align-items: center; }
+  .info .l2.have { opacity: 1; }
 </style>
 </head>
 <body>
@@ -120,8 +134,14 @@
 </div>
 <div id="bar" hidden><i id="barFill"></i></div>
 <div id="goal" hidden></div>
-<button class="fab" id="btnAct" data-t-aria="a11y.act" data-tap hidden><img id="actPic" alt=""></button>
-<button class="fab" id="btnJump" data-t-aria="a11y.jump" hidden><svg><use href="#i-jump"/></svg></button>
+<div id="hint" hidden></div>
+<div id="acts" hidden>
+  <span class="energy" id="energy" role="img"></span>
+  <button class="fab" id="btnJump" data-t-aria="a11y.jump" hidden><svg><use href="#i-jump"/></svg></button>
+  <button class="fab" id="btnAct" data-t-aria="a11y.act" data-tap><img id="actPic" alt=""><b id="actCd"></b></button>
+  <button class="fab" id="btnFire" data-t-aria="a11y.fire" data-tap><img id="firePic" alt=""><b id="fireDmg"></b></button>
+  <button class="fab" id="btnEnd" data-t-aria="a11y.end" data-tap><svg><use href="#i-next"/></svg></button>
+</div>
 
 <main id="home" class="screen" hidden>
   <div class="bar">

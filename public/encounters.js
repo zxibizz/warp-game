@@ -1,138 +1,132 @@
-// The kinds of fights. Each asks something else of the ship: a fleet — a weapon for a crowd, the meteors — moving,
-// a chase — a shield and a maneuver, the salvage — the pilot's greed, an elite — damage into one target.
-// A fight is { update(f, dt), done(f), progress(f) }: what comes when, when it is won, how far along it is (0..1);
-// timed: true — it is won by lasting it out (whoever is left then stays behind, core.js win()).
-import { W, H } from './base.js';
+// The kinds of fights. Each asks something else of the ship: a fleet — damage, the meteors — moving, a chase — a
+// shield and a maneuver, the salvage — the pilot's greed, an elite and a boss — damage into one target.
+// A kind is { init(f), update(f) (after every turn of the enemy), plan(f) (before the ship's turn), done(f),
+// progress(f) (0..1) }; its state is plain data in f.enc. timed: true — it is won by lasting it out.
+import { LANES, TOP } from './base.js';
 import { ENEMIES, POOLS } from './enemies.js';
 
 export const FIGHT_TYPES = ['fleet', 'meteors', 'chase', 'salvage', 'elite', 'boss'];
-const threats = (f) => { let n = 0; for (const e of f.enemies) if (!e.dead && !ENEMIES[e.kind].neutral && !ENEMIES[e.kind].hazard) n++; return n; };
+export const threats = (f) => { let n = 0; for (const e of f.enemies) if (!e.dead && !e.gone && !ENEMIES[e.kind].neutral && !ENEMIES[e.kind].hazard) n++; return n; };
+const holders = (f) => { let n = 0; for (const e of f.enemies) if (!e.dead && !e.gone && !ENEMIES[e.kind].speed && !ENEMIES[e.kind].neutral) n++; return n; };
+const lanesShuffled = (f) => { const a = [0, 1, 2, 3, 4]; for (let i = a.length - 1; i > 0; i--) { const j = f.int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-// a wave bought for a budget out of the sector's kinds; the stations spread over the top of the field
+// a wave bought for a budget out of the sector's kinds: ships take free places in the two top rows, gnats come in twos
 export function wave(f, budget) {
   const pool = POOLS[Math.min(POOLS.length - 1, f.sector)];
-  const spots = [];
-  for (const y of [10.2, 11.7, 13.2]) for (const x of [1.3, 2.9, 4.5, 6.1, 7.7]) spots.push([x + (f.rand() - 0.5) * 0.5, y + (f.rand() - 0.5) * 0.4]);
-  let n = 0, left = budget;
-  while (left >= 1 && n < 9) {
-    const can = pool.filter((k) => ENEMIES[k].cost <= left);
-    const kind = can[Math.floor(f.rand() * can.length)];
+  let left = budget, n = 0;
+  while (left >= 1 && n < 6) {
+    const cells = f.freeCells();
+    const can = pool.filter((k) => ENEMIES[k].cost <= left && (ENEMIES[k].speed || cells.length));
+    if (!can.length) break;
+    const kind = can[f.int(can.length)];
     left -= ENEMIES[kind].cost; n++;
-    if (kind === 'gnat') {   // gnats come three in a line, for the price of what is left
-      const x = 1 + f.rand() * (W - 2), more = Math.min(2, Math.floor(left));
+    if (kind === 'gnat') {
+      const lane = f.int(LANES), more = left >= 1 ? 1 : 0;
       left -= more;
-      for (let i = 0; i <= more; i++) f.spawn('gnat', x, H + 1.5 + i * 0.9, { ph: f.rand() * 6 });
+      for (let i = 0; i <= more; i++) f.spawn('gnat', lane, 3 + i);
       continue;
     }
-    const [sx, sy] = spots.splice(Math.floor(f.rand() * spots.length), 1)[0];
-    if (kind === 'miner') f.spawn('miner', f.rand() < 0.5 ? -1 : W + 1, sy, { sy });
-    else f.spawn(kind, sx, H + 1.5 + f.rand() * 1.5, { sx, sy: kind === 'sniper' ? 13.4 + f.rand() : sy });
+    const top = cells.filter((c) => c[1] === TOP), from = ENEMIES[kind].top && top.length ? top : cells;
+    const [lane, row] = from[f.int(from.length)];
+    f.spawn(kind, lane, row);
   }
 }
-const rock = (f, ore, big = 0.15) => {
-  const r = f.rand(), size = r < big ? 3 : r < big + 0.35 ? 2 : 1;
-  f.spawn('rock', 0.5 + f.rand() * (W - 1), H + 1.5, { size, ore });
-};
+function rocks(f, n, row = TOP) {
+  for (const lane of lanesShuffled(f).slice(0, n)) { const big = f.rand() < 0.35; f.spawn('rock', lane, row, { big, ore: !big && f.rand() < 0.4 }); }
+}
 
 export const ENCOUNTERS = {
-  // waves of fighters, a carrier at the end; the next wave comes when this one is nearly gone
-  fleet(f) {
-    const waves = 5, budget = 12 + 2.4 * f.depth;
-    let i = 0, wait = 0.8, since = 0;
-    return {
-      update(f, dt) {
-        since += dt; wait -= dt;
-        if (i >= waves || wait > 0 || (threats(f) > 1 && since < 14)) return;
-        wave(f, budget);
-        if (i === waves - 1 && f.depth >= 1) f.spawn('carrier', W / 2, H + 2, { sy: 12.6 });
-        i++; since = 0; wait = 1.5;
-        f.ev('wave', W / 2, H, { n: i, of: waves });
-      },
-      done: (f) => i >= waves && threats(f) === 0,
-      progress: (f) => (i - (threats(f) ? 0.5 : 0)) / waves,
-    };
+  // an empty field that never ends: for the checks (not one of FIGHT_TYPES)
+  drill: { init(f) { f.enc = {}; }, update() {}, done: () => false, progress: () => 0 },
+  // Waves by the clock, every second turn, whether the last one is beaten or not: whoever only dodges is soon under
+  // more guns than there are lanes. The pace is the ship's own: about as much hull arrives a turn as it can shoot.
+  fleet: {
+    init(f) { f.enc = { i: 1, since: 0, waves: 3, budget: 7 + 1.5 * f.depth }; wave(f, f.enc.budget); },
+    update(f) {
+      const c = f.enc;
+      c.since++;
+      if (c.i >= c.waves || (holders(f) > 0 && c.since < 2)) return;
+      wave(f, c.budget);
+      if (c.i === c.waves - 1 && f.depth >= 2 && f.freeCells().length) { const top = f.freeCells().filter((q) => q[1] === TOP); if (top.length) f.spawn('carrier', ...top[f.int(top.length)]); }
+      c.i++; c.since = 0;
+      f.ev('wave', 2, TOP, { n: c.i, of: c.waves });
+    },
+    done: (f) => f.enc.i >= f.enc.waves && threats(f) === 0,
+    progress: (f) => (f.enc.i - (threats(f) ? 0.5 : 0)) / f.enc.waves,
   },
-  // fly through: rocks all the way, some of them with ore
-  meteors(f) {
-    const T = 45, every = Math.max(0.2, 0.4 - 0.02 * f.depth);
-    let next = 0.5, gn = 9;
-    return {
-      update(f, dt) {
-        if (f.t > T) return;
-        next -= dt;
-        if (next <= 0) { next = every * (0.6 + f.rand() * 0.8); rock(f, f.rand() < 0.22); }
-        if (f.depth < 2) return;
-        gn -= dt;
-        if (gn <= 0) { gn = 9; wave(f, 2 + f.depth); }
-      },
-      timed: true,
-      done: (f) => f.t > T,
-      progress: (f) => f.t / T,
-    };
+  // rocks all the way, two rows a turn: step out of their lanes or shoot them (some carry ore)
+  meteors: {
+    timed: true,
+    init(f) { f.enc = { t: 0, T: 8 + f.sector }; rocks(f, 2, 4); rocks(f, 2, TOP); },
+    update(f) {
+      const c = f.enc;
+      c.t++;
+      if (c.t >= c.T) return;
+      rocks(f, 2 + (f.rand() < 0.3 + 0.05 * f.depth ? 1 : 0));
+      if (f.depth >= 2 && c.t % 3 === 0) wave(f, 1 + 0.6 * f.depth);
+    },
+    done: (f) => f.enc.t >= f.enc.T,
+    progress: (f) => f.enc.t / f.enc.T,
   },
-  // run from a dreadnought: it fires up the field from below (a lane lights up first), wrecks and fighters come ahead
-  chase(f) {
-    const T = 50;
-    let lane = 2.5, next = 1, wv = 5;
-    f.bounds.y0 = 3;
-    f.ship.y = f.ship.ty = 4;
-    return {
-      chaser: true, timed: true,
-      update(f, dt) {
-        if (f.t > T) return;
-        lane -= dt; next -= dt; wv -= dt;
-        if (lane <= 0) {
-          lane = Math.max(1.2, 2 - 0.05 * f.depth);
-          f.laser(f.ship.x + (f.rand() - 0.5) * 1.6, 0.7, 1.15, 0.4, null);
-          if (f.depth >= 4) f.laser(f.rand() * W, 0.7, 1.15, 0.4, null);
-        }
-        if (next <= 0) { next = 0.7 * (0.6 + f.rand() * 0.8); rock(f, false, 0.08); }
-        if (wv <= 0) { wv = 9; wave(f, 4 + 1.5 * f.depth); }
-      },
-      done: (f) => f.t > T,
-      progress: (f) => f.t / T,
-    };
+  // run from a dreadnought: every turn it lights the ship's lane and the lanes next to it (more of them deeper in)
+  // and fires up them
+  chase: {
+    timed: true, chaser: true,
+    init(f) { f.enc = { t: 0, T: 8 + f.sector }; rocks(f, 1, 4); },
+    plan(f) {
+      const lanes = [];
+      for (let i = 0; i < (f.depth >= 4 ? 3 : 2); i++) { const l = f.aimLane(); if (!lanes.includes(l)) lanes.push(l); }   // (a lane is hit once)
+      f.marks.push({ lanes, dmg: 1, delay: 0 });
+    },
+    update(f) {
+      const c = f.enc;
+      c.t++;
+      if (c.t >= c.T) return;
+      rocks(f, 1);
+      if (c.t % 3 === 0) wave(f, 2 + 0.8 * f.depth);
+    },
+    done: (f) => f.enc.t >= f.enc.T,
+    progress: (f) => f.enc.t / f.enc.T,
   },
   // wrecks full of scrap, and the enemy's reinforcements growing with every wave: stay as long as you dare
   // (f.leave() — the jump out — is the win)
-  salvage(f) {
-    let wreck = 0.3, wv = 8, k = 0, n = 0;
-    return {
-      canLeave: (f) => f.t > 5,
-      update(f, dt) {
-        wreck -= dt; wv -= dt;
-        let alive = 0;
-        for (const e of f.enemies) if (e.kind === 'wreck' && !e.dead) alive++;
-        if (wreck <= 0 && alive < 5) { wreck = n < 4 ? 0.7 : 6; n++; const sx = 1 + f.rand() * (W - 2); f.spawn('wreck', sx, H + 1.5, { sx, sy: 7.5 + f.rand() * 5 }); }
-        if (wv <= 0) { wv = 8; wave(f, 5 + 4 * k + 2 * f.depth); k++; f.ev('wave', W / 2, H, { n: k, of: 0 }); }
-      },
-      done: (f) => f.left,
-      progress: () => 0,
-    };
+  salvage: {
+    init(f) { f.enc = { t: 0, k: 0 }; for (const lane of lanesShuffled(f).slice(0, 3)) f.spawn('wreck', lane, 3 + f.int(2)); },
+    canLeave: (f) => f.enc.t >= 1,
+    update(f) {
+      const c = f.enc;
+      c.t++;
+      let wrecks = 0;
+      for (const e of f.enemies) if (e.kind === 'wreck' && !e.dead) wrecks++;
+      if (c.t % 2 === 0 && wrecks < 4) {
+        const lane = lanesShuffled(f).find((l) => !f.enemies.some((e) => e.kind === 'wreck' && !e.dead && e.lane === l));
+        if (lane !== undefined) f.spawn('wreck', lane, 3 + f.int(2));
+      }
+      if (c.t % 2 === 0) { wave(f, 4 + 2 * c.k + f.depth); c.k++; f.ev('wave', 2, TOP, { n: c.k, of: 0 }); }
+    },
+    done: (f) => f.left,
+    progress: () => 0,
   },
-  // one strong ship and a few escorts
-  elite(f) {
-    let wv = 6;
-    f.spawn('ace', W / 2, H + 2, { carries: f.carries });
-    return {
-      update(f, dt) { wv -= dt; if (wv <= 0 && f.boss()) { wv = 14; wave(f, 3 + f.depth); } },
-      done: (f) => !f.boss(),
-      progress: (f) => { const b = f.boss(); return b ? 1 - b.hp / b.hpMax : 1; },
-    };
+  // one strong ship; escorts come every fourth turn
+  elite: {
+    init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 3 + 0.8 * f.depth); },
+    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 3 + 0.8 * f.depth); },
+    done: (f) => !f.boss(),
+    progress: (f) => { const b = f.boss(); return b ? 1 - b.hp / b.hpMax : 1; },
   },
   // the boss: turrets first — a turret shot off fires no more — then the core
-  boss(f) {
-    f.spawn('core', W / 2, H + 3);
-    f.spawn('turret', 1.7, H + 2, { sx: 1.7, sy: 12.2 });
-    f.spawn('turret', W - 1.7, H + 2, { sx: W - 1.7, sy: 12.2 });
-    if (f.sector >= 1) f.spawn('lturret', W / 2, H + 1.5, { sx: W / 2, sy: 11.6 });
-    if (f.sector >= 2) { f.spawn('turret', 3.1, H + 2, { sx: 3.1, sy: 11.4 }); f.spawn('turret', W - 3.1, H + 2, { sx: W - 3.1, sy: 11.4 }); }
-    let all = 0;
-    for (const e of f.enemies) all += e.hpMax;   // (the core and its turrets: nothing else is there yet)
-    return {
-      update() {},
-      done: (f) => !f.boss(),
-      progress: (f) => { let hp = 0; for (const e of f.enemies) if (!e.dead && (ENEMIES[e.kind].part || e.kind === 'core')) hp += e.hp; return 1 - hp / all; },
-    };
+  boss: {
+    init(f) {
+      f.spawn('core', 2, TOP);
+      f.spawn('turret', 0, TOP - 1); f.spawn('turret', LANES - 1, TOP - 1);
+      if (f.sector >= 1) f.spawn('lturret', 2, TOP - 1);
+      if (f.sector >= 2) { f.spawn('turret', 1, TOP - 1); f.spawn('turret', 3, TOP - 1); }
+      let all = 0;
+      for (const e of f.enemies) all += e.hpMax;
+      f.enc = { all };
+    },
+    update() {},
+    done: (f) => !f.boss(),
+    progress: (f) => { let hp = 0; for (const e of f.enemies) if (!e.dead && (ENEMIES[e.kind].part || e.kind === 'core')) hp += e.hp; return 1 - hp / f.enc.all; },
   },
 };
