@@ -109,8 +109,8 @@ export const ENCOUNTERS = {
   },
   // one strong ship; escorts come every fourth turn
   elite: {
-    init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 4 + f.depth); },
-    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 4 + f.depth); },
+    init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 3 + 0.8 * f.depth); },
+    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 3 + 0.8 * f.depth); },
     done: (f) => !f.boss(),
     progress: (f) => { const b = f.boss(); return b ? 1 - b.hp / b.hpMax : 1; },
   },
