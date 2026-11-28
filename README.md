@@ -15,8 +15,8 @@ The design and the stages are in the lab's docs (`plans/space-roguelike.md`). Up
 - **A fight**: five lanes. The ship stands in one. In its turn it has three points of energy: a step to the next
   lane costs one, a shot one; the engine's maneuver is on a button and recharges. Then the enemy does what it showed
   before the turn — the lanes it will hit are red, with the damage under them. Those who aim bracket the ship: the
-  first takes its lane, each next one the nearest free lane, so the more guns are left alive, the dearer it is to
-  dodge them all.
+  first takes its lane, the next two the lanes beside it, the rest double up on its lane — and a lane no shot will
+  hit is always left within two steps (0.2.1: with no way out of damage the fight felt unfair).
 - **The ship**: weapon, engine, shield and two auxiliary slots. A module changes what the ship does in its turn,
   never just a number. Levels (1–2) belong to the slots and are bought at the shipyard for scrap: a new module works
   at its slot's level.
@@ -61,8 +61,9 @@ In the address: `?seed=N` — the run's seed; `?bot` or `?bot=mid|novice` — th
 slot's level after the dot); `?perf` — the strip of frame times.
 
 The numbers of the modules are in `TUNE` (`modules.js`), of the enemies in `enemies.js`, the prices in `run.js`. They
-were set with the bot, not by a person: of twelve runs the exact bot wins ten, the one that misjudges a little eight,
-the one that misjudges a lot six; a run is about 120 turns.
+were set with the bot, not by a person. Since 0.2.1 a lane no shot will hit is always left within two steps of the
+ship, and the three bots (exact, misjudging a little, a lot) win 12, 12 and 11 runs of twelve: the game may be too easy now;
+a run is about 130–160 turns.
 
 ## Release
 

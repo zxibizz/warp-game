@@ -124,10 +124,11 @@ export class Fight {
     return out;
   }
 
-  // Aiming brackets the ship: the ship's lane for the first who aims in a turn, for each next one the nearest lane
-  // nobody has taken yet (the side by turns), the ship's own again when all are taken.
+  // Aiming brackets the ship: the ship's lane for the first who aims in a turn, the lanes next to it for the next
+  // two (the side by turns); whoever aims after them fires at the ship's lane too — staying there costs more, but
+  // the bracket is never wider than three lanes.
   aimLane() {
-    for (let d = 0; d < LANES; d++) for (const s of this.turn % 2 ? [1, -1] : [-1, 1]) {
+    for (const d of [0, 1]) for (const s of this.turn % 2 ? [1, -1] : [-1, 1]) {
       const lane = this.lane + d * s;
       if (lane >= 0 && lane < LANES && !this.claimed.includes(lane)) { this.claimed.push(lane); return lane; }
     }
@@ -240,5 +241,34 @@ export class Fight {
     for (const e of this.enemies) if (!e.dead && !e.gone && ENEMIES[e.kind].plan) ENEMIES[e.kind].plan(this, e);
     const E = ENCOUNTERS[this.type];
     if (E.plan) E.plan(this);
+    this.gap();
+  }
+  // A way out is always left: a lane no further than two steps from the ship that no shot will hit this turn. When
+  // the enemy's fire has taken them all, the one with the fewest guns on it (the further one of equals, and not one
+  // something is flying down) is let go: whoever aimed there holds their fire. What flies down a lane — a rock, a
+  // gnat, a kamikaze that picked the lane a turn ago — is no shot: it is seen ahead, and is not taken away.
+  gap() {
+    const guns = [], body = [];
+    const count = (lanes, delay) => { if (!delay) for (const l of lanes) guns[l] = (guns[l] || 0) + 1; };
+    for (const e of this.enemies) {
+      if (e.dead || e.gone) continue;
+      if (e.aim && e.aim.self) { if (!e.aim.delay) for (const l of e.aim.lanes) body[l] = true; } else if (e.aim) count(e.aim.lanes, e.aim.delay);
+      const E = ENEMIES[e.kind];
+      if (E.speed && e.row - E.speed <= 0) body[e.lane] = true;
+    }
+    for (const m of this.marks) count(m.lanes, m.delay);
+    const near = [];
+    for (let l = Math.max(0, this.lane - 2); l <= Math.min(LANES - 1, this.lane + 2); l++) near.push(l);
+    if (near.some((l) => !guns[l] && !body[l])) return;
+    const open = near.filter((l) => !body[l]);
+    if (!open.length) return;
+    open.sort((a, b) => guns[a] - guns[b] || Math.abs(b - this.lane) - Math.abs(a - this.lane));
+    const free = open[0];
+    for (const e of this.enemies) {
+      if (!e.aim || e.aim.delay || e.aim.self) continue;
+      e.aim.lanes = e.aim.lanes.filter((l) => l !== free);
+      if (!e.aim.lanes.length) e.aim = null;   // (holds its fire this turn)
+    }
+    for (const m of this.marks) if (!m.delay) m.lanes = m.lanes.filter((l) => l !== free);
   }
 }

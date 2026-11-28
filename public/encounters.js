@@ -38,8 +38,9 @@ function rocks(f, n, row = TOP) {
 export const ENCOUNTERS = {
   // an empty field that never ends: for the checks (not one of FIGHT_TYPES)
   drill: { init(f) { f.enc = {}; }, update() {}, done: () => false, progress: () => 0 },
-  // Waves by the clock, every second turn, whether the last one is beaten or not: whoever only dodges is soon under
-  // more guns than there are lanes. The pace is the ship's own: about as much hull arrives a turn as it can shoot.
+  // Waves by the clock, every second turn, whether the last one is beaten or not: whoever only dodges soon has
+  // several guns on its lane and both lanes beside it under fire. The pace is the ship's own: about as much hull
+  // arrives a turn as it can shoot.
   fleet: {
     init(f) { f.enc = { i: 1, since: 0, waves: 3, budget: 8 + 1.7 * f.depth }; wave(f, f.enc.budget); },
     update(f) {
@@ -68,14 +69,14 @@ export const ENCOUNTERS = {
     done: (f) => f.enc.t >= f.enc.T,
     progress: (f) => f.enc.t / f.enc.T,
   },
-  // run from a dreadnought: every turn it lights the ship's lane and the lanes next to it (more of them deeper in)
-  // and fires up them
+  // run from a dreadnought: every turn it lights the ship's lane and one next to it (both, deeper in) and fires up
+  // them
   chase: {
     timed: true, chaser: true,
     init(f) { f.enc = { t: 0, T: 8 + f.sector }; rocks(f, 1, 4); },
-    plan(f) {
-      const lanes = [];
-      for (let i = 0; i < (f.depth >= 4 ? 3 : 2); i++) { const l = f.aimLane(); if (!lanes.includes(l)) lanes.push(l); }   // (a lane is hit once)
+    plan(f) {   // (its own lanes, whoever else has aimed: the ship's, one beside it, deeper in — both)
+      const side = f.turn % 2 ? 1 : -1;
+      const lanes = [f.lane, f.lane + side, f.lane - side].filter((l) => l >= 0 && l < LANES).slice(0, f.depth >= 4 ? 3 : 2);
       f.marks.push({ lanes, dmg: 1, delay: 0 });
     },
     update(f) {
@@ -107,10 +108,11 @@ export const ENCOUNTERS = {
     done: (f) => f.left,
     progress: () => 0,
   },
-  // one strong ship; escorts come every fourth turn
+  // one strong ship; escorts come every fourth turn (not while three of the last ones still stand: a fight where the
+  // ship only dodges must not grow without end)
   elite: {
     init(f) { f.enc = { t: 0 }; f.spawn('ace', 2, TOP, { carries: f.carries }); wave(f, 3 + 0.8 * f.depth); },
-    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss()) wave(f, 3 + 0.8 * f.depth); },
+    update(f) { const c = f.enc; c.t++; if (c.t % 4 === 0 && f.boss() && holders(f) <= 3) wave(f, 3 + 0.8 * f.depth); },
     done: (f) => !f.boss(),
     progress: (f) => { const b = f.boss(); return b ? 1 - b.hp / b.hpMax : 1; },
   },

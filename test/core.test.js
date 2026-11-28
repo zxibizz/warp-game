@@ -7,7 +7,7 @@ import { Fight, HULL, ENERGY } from '../public/core.js';
 import { MODULES, MODULE_IDS, TUNE, MAX_LVL } from '../public/modules.js';
 import { ENEMIES, POOLS } from '../public/enemies.js';
 import { FIGHT_TYPES } from '../public/encounters.js';
-import { playFight } from '../public/bot.js';
+import { playFight, makeBot, apply } from '../public/bot.js';
 
 // an empty field with a given ship; put(kind, lane, row) — an enemy that does nothing by itself
 const drill = (ship = {}, depth = 0) => new Fight({ seed: 1, type: 'drill', depth, ship });
@@ -65,25 +65,51 @@ test('what the enemy will do is shown, and done after the turn: stepping out of 
   f.plan();
   assert.deepEqual(f.threats().map((t) => [t.lane, t.dmg, t.from]), [[2, 1, g.id]], 'the gunner aims at the ship\'s lane');
   f.endTurn();
-  assert.deepEqual([f.shield.cells, f.hull], [1, HULL], 'a shot takes a shield cell');
+  assert.deepEqual([f.shield.cells, f.hull], [2, HULL], 'a shot takes a shield cell');
   f.move(3); f.endTurn();
-  assert.deepEqual([f.shield.cells, f.hull, f.hits], [1, HULL, 1], 'out of the lane: no hit; the battery does not recharge in a fight');
-  f.endTurn(); f.endTurn();
+  assert.deepEqual([f.shield.cells, f.hull, f.hits], [2, HULL, 1], 'out of the lane: no hit; the battery does not recharge in a fight');
+  f.endTurn(); f.endTurn(); f.endTurn();
   assert.deepEqual([f.shield.cells, f.hull], [0, HULL - 1], 'no cells left: the hull takes it');
   for (let i = 0; i < 9 && !f.over; i++) f.endTurn();
   assert.ok(f.over && f.lost && !f.won && f.hull === 0);
 });
 
-test('those who aim bracket the ship: each next one takes the nearest free lane', () => {
+test('those who aim bracket the ship: its lane and the two beside it, never wider; more guns double up on its lane', () => {
   const f = drill();
   for (const lane of [0, 1, 3]) f.spawn('gunner', lane, TOP);
   f.plan();
-  const lanes = f.threats().map((t) => t.lane).sort();
-  assert.deepEqual(lanes, [1, 2, 3]);
+  assert.deepEqual(f.threats().map((t) => t.lane).sort(), [1, 2, 3]);
   const g = drill();
   for (const lane of [0, 1, 2, 3, 4]) g.spawn('gunner', lane, TOP);
   g.plan();
-  assert.deepEqual(g.threats().map((t) => t.lane).sort(), [0, 1, 2, 3, 4], 'five guns: nowhere to go');
+  assert.deepEqual(g.threats().map((t) => t.lane).sort(), [1, 2, 2, 2, 3], 'five guns: three of them on the ship\'s lane');
+});
+
+test('a way out is always left: a lane within two steps that no shot will hit', () => {
+  // whatever the enemy has, in every turn of fights played by the bot
+  for (const type of ['fleet', 'chase', 'elite', 'boss', 'salvage']) for (const depth of [3, 7, 11]) {
+    const f = new Fight({ seed: depth + 5, type, depth }), bot = makeBot('mid');
+    for (let g = 0; !f.over && g < 25; g++) {
+      const shot = new Set(f.threats().filter((t) => !t.body && !t.delay).map((t) => t.lane));
+      const body = new Set(f.threats().filter((t) => t.body).map((t) => t.lane));
+      const near = [0, 1, 2, 3, 4].filter((l) => Math.abs(l - f.lane) <= 2);
+      if (near.some((l) => !body.has(l))) assert.ok(near.some((l) => !shot.has(l) && !body.has(l)), `${type} depth ${depth} turn ${f.turn}: every lane within two steps is under fire`);
+      apply(f, bot(f)); if (!f.over) f.endTurn();
+    }
+  }
+  // a kamikaze that picked its lane a turn ago still dives: it was seen coming, and is no shot to be called off
+  const k = drill();
+  const kam = k.spawn('kamikaze', 2, TOP);
+  for (const lane of [3, 4]) { const e = k.spawn('sniper', lane, TOP); e.cd = 2; }
+  k.plan(); k.move(4); k.endTurn();
+  assert.ok(k.enemies.includes(kam) && kam.aim.lanes.length === 1, 'its lane is not taken away');
+  k.move(2) || k.move(3); k.endTurn();
+  assert.ok(!k.enemies.includes(kam) && k.events.some((e) => e.type === 'eshot' && e.self), 'it dives');
+  // the fixed lines of fire too: a sniper in every lane leaves the ship a lane
+  const f = drill();
+  for (const lane of [0, 1, 2, 3, 4]) { const e = f.spawn('sniper', lane, TOP); e.cd = 1; }
+  f.plan();
+  assert.equal(new Set(f.threats().map((t) => t.lane)).size, 4);
 });
 
 test('modules: every one has a slot, numbers, and a level 2 that differs from level 1', () => {
@@ -187,7 +213,7 @@ test('auxiliaries: drones hit the lanes beside, a mine drifts up and goes off, t
   f = drill({ aux: [{ id: 'pd', lvl: 1 }] });
   f.spawn('gunner', 2, TOP);
   f.plan(); f.endTurn();
-  assert.deepEqual([f.hits, f.shield.cells], [0, 2], 'shot down');
+  assert.deepEqual([f.hits, f.shield.cells], [0, 3], 'shot down');
   f.endTurn();
   assert.equal(f.hits, 1, 'recharging: the next one lands');
   f = drill({ aux: [{ id: 'tractor', lvl: 1 }] });
@@ -252,7 +278,8 @@ test('the dreadnought of a chase hits a lane once, however many guns have taken 
   for (const lane of [0, 1, 2, 3, 4]) f.spawn('gunner', lane, TOP);
   f.plan();
   for (const m of f.marks) assert.equal(new Set(m.lanes).size, m.lanes.length);
-  assert.ok(f.marks.length === 1 && f.marks[0].lanes.length >= 1);
+  const lit = new Set(f.threats().filter((t) => !t.from).map((t) => t.lane));
+  assert.ok(f.marks.length === 1 && lit.size >= 2, 'it lights lanes of its own even when every gun has aimed');
 });
 
 test('the meteors and the chase are won by lasting them out', () => {

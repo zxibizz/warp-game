@@ -2,8 +2,9 @@
 // turn (e.aim: the lanes it will hit after the turn, how hard, and whether a turn later): the player answers what he
 // sees. `cost` is the price in the threat budget of a fight (encounters.js), `scrap` what the wreck drops, `speed`
 // the rows a thing flies down in a turn (it hits the ship if it ends in the ship's lane).
-// Those who aim bracket the ship: the first to aim in a turn takes the ship's lane, each next one the nearest lane
-// not yet taken (f.aimLane()) — so the more of them fire at once, the further the ship has to go.
+// Those who aim bracket the ship (f.aimLane()): the first to aim in a turn takes the ship's lane, the next two the
+// lanes beside it, the rest double up on the ship's lane. A lane no shot will hit is always left within two steps
+// (f.gap(), core.js).
 import { LANES, TOP } from './base.js';
 
 // its turn to act? (every `period`-th turn)

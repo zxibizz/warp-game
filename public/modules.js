@@ -22,7 +22,7 @@ export const TUNE = {
   dash: { cd: [3, 2] },                         // the next move of the turn is free, any distance
   chrono: { cd: [4, 3], energy: 2 },            // more energy this turn
   ram: { cd: [3, 3], dmg: [4, 6], cost: 1 },    // a blow at the first enemy in the lane, through shields
-  accu: { cells: [2, 3] },                      // a battery: many cells, full again only at the next fight
+  accu: { cells: [3, 4] },                      // a battery: the most cells, full again only at the next fight
   mirror: { cells: [1, 1], dmg: [2, 4] },       // one cell that comes back after a turn without hits; the shot it took
                                                 // goes back at the one who fired
   nova: { cells: [2, 2], wait: [3, 2], dmg: [2, 2] },   // broken: the rest of the enemy's attacks are off, everyone is hit
