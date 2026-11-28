@@ -1,7 +1,7 @@
-// The ship's modules. A module changes what the ship does in its turn, never just a number: a weapon is a way to
-// spend energy on damage, an engine a maneuver with a recharge, a shield a way to take a hit, an auxiliary something
-// that works by itself. The level belongs to the slot, not to the module (run.js).
-import { LANES, TOP } from './base.js';
+// The ship's modules. A module changes what the ship does, never just a number: a weapon is a way to shoot, an engine
+// a maneuver, a shield a way to take a hit, an auxiliary something that works by itself. The level belongs to the
+// slot, not to the module (run.js): a module put into a level 2 slot works at level 2.
+import { LANES, STEP } from './base.js';
 
 export const SLOTS = ['weapon', 'engine', 'shield', 'aux'];
 export const MAX_LVL = 2;
@@ -16,157 +16,185 @@ export const idsOf = (slot) => MODULE_IDS.filter((id) => MODULES[id].slot === sl
 
 // The numbers, by level (index 0 — level 1), set with the bot (bot.js; the README says how far that went).
 export const TUNE = {
-  blaster: { dmg: [2, 3] },                     // a shot: the first enemy in the ship's lane
-  beam: { base: [1, 2], cap: [4, 5] },          // … the same, each next hit on one target a point stronger
-  missiles: { dmg: 3, splash: 1, per: [1, 2] }, // finds an enemy in any lane, so many a turn; the blast goes through shields
-  dash: { cd: [3, 2] },                         // the next move of the turn is free, any distance
-  chrono: { cd: [4, 3], energy: 2 },            // more energy this turn
-  ram: { cd: [3, 3], dmg: [4, 6], cost: 1 },    // a blow at the first enemy in the lane, through shields
-  accu: { cells: [3, 4] },                      // a battery: the most cells, full again only at the next fight
-  mirror: { cells: [1, 1], dmg: [2, 4] },       // one cell that comes back after a turn without hits; the shot it took
-                                                // goes back at the one who fired
-  nova: { cells: [2, 2], wait: [3, 2], dmg: [2, 2] },   // broken: the rest of the enemy's attacks are off, everyone is hit
-  drones: { dmg: 1, own: [false, true] },       // after the turn: the first enemies of the lanes beside (and of the ship's)
-  mines: { every: [2, 1], dmg: 3, splash: 1 },  // a mine drifts up the lane and goes off at the first enemy
-  pd: { cd: [2, 1] },                           // shoots one shot down, then recharges
-  tractor: { reach: [1, 2], gain: [1.25, 1.5] },// scrap from the lanes beside
+  blaster: { every: 0.25, dmg: [1, 1.6], speed: 14 },               // shots up the ship's lane (two barrels at level 2)
+  beam: { from: 2.5, to: [7, 10.5], ramp: 2 },                      // damage a second into the first enemy of the lane, growing
+  missiles: { every: [1.1, 1.3], n: [1, 2], dmg: 3, splash: 1.5, speed: 7 },   // find an enemy in any lane; the blast goes through shields
+  dash: { cd: [5, 3.5], t: 0.8 },                                   // for a moment nothing can hit the ship
+  chrono: { cd: [12, 12], t: [2.5, 3.5], slow: 0.35 },              // the world slows down, the ship does not
+  ram: { cd: [8, 8], t: 1.5, wide: [0, 1] },                        // a shield ahead (level 2: over the lanes beside too) that burns what flies in
+  accu: { cells: [2, 3], wait: 1.5, per: 1.5 },                     // cells come back one by one: the first 3 s after a hit
+  mirror: { cells: [1, 1], wait: [2.6, 1.6], dmg: 4 },              // the shot it took flies back up the lane
+  nova: { cells: [2, 2], wait: [8, 8], reach: [1, LANES], dmg: 4 }, // broken: the shots around are wiped, everyone is hit
+  drones: { every: 0.9, dmg: 0.7, own: [false, true] },             // fire up the lanes beside (a third up the ship's own)
+  mines: { every: [2, 1.3], dmg: 5, splash: 2, life: 9 },           // stay in the lane where they were left
+  pd: { cd: [2.5, 1.5], range: 2.4 },                               // shoots down a shot coming down the ship's lane
+  tractor: { reach: [1, 2], gain: [1.25, 1.5] },                    // scrap from the lanes beside
 };
 export const L = (v, lvl) => (Array.isArray(v) ? v[Math.min(v.length, lvl) - 1] : v);
-export const ENERGY = 3;
 
 // the state of a module in a fight (plain data)
 export function modState({ id, lvl = 1 }) {
   const m = { id, lvl, cd: 0 };
   const slot = MODULES[id].slot;
-  if (slot === 'weapon') { m.used = 0; m.heat = 0; m.heatId = 0; }
-  if (slot === 'engine') m.on = false;
-  if (slot === 'shield') { m.max = L(TUNE[id].cells, lvl); m.cells = m.max; m.wait = 0; }
+  if (slot === 'weapon') { m.ramp = 0; m.tg = 0; m.on = false; m.by = 0; m.blocked = false; }
+  if (slot === 'engine') m.act = 0;
+  if (slot === 'shield') { m.max = L(TUNE[id].cells, lvl); m.cells = m.max; m.wait = 0; m.prog = 0; }
   if (id === 'mines') m.cd = 1;
   return m;
 }
-const near = (a, b) => Math.abs(a.lane - b.lane) + Math.abs(a.row - b.row) === 1;
+const close = (a, lane, y) => Math.abs(a.lane - lane) <= 1 && Math.abs(a.y - y) <= 1;
 
-// ---------- weapons ----------
-// who the weapon would hit now, and how hard: { e, dmg, blocked } or null
-export function aimOf(f) {
-  const w = f.weapon, T = TUNE[w.id];
-  if (w.id === 'missiles') {
-    let best = null, bs = 1e9;
-    for (const e of f.enemies) {
-      if (e.dead || e.armor || e.row < 1) continue;
-      const s = e.row * 10 + Math.abs(e.lane - f.lane) + (f.kindOf(e).neutral ? 100 : 0);
-      if (s < bs) { bs = s; best = e; }
-    }
-    return best && { e: best, dmg: T.dmg, blocked: false };
-  }
-  const e = f.first(f.lane);
-  if (!e) return null;
-  const dmg = w.id === 'beam' ? Math.min(L(T.cap, w.lvl), L(T.base, w.lvl) + (w.heatId === e.id ? w.heat : 0)) : L(T.dmg, w.lvl);
-  return { e, dmg, blocked: !!(e.armor || e.guard) };
-}
-export function canFire(f) {
-  const w = f.weapon;
-  return f.energy >= 1 && (w.id !== 'missiles' || w.used < L(TUNE.missiles.per, w.lvl)) && !!aimOf(f);
-}
-export function fire(f) {
-  const w = f.weapon, a = aimOf(f), e = a.e;
-  f.energy--; w.used++;
-  f.ev('shot', e.lane, e.row, { k: w.id, from: f.lane, id: e.id });
-  if (w.id === 'missiles') {
-    f.hurt(e, a.dmg, 'blast');
-    for (const q of [...f.enemies]) if (!q.dead && q !== e && near(q, e)) f.hurt(q, TUNE.missiles.splash, 'blast');
-    return;
-  }
-  if (w.id === 'beam') {
-    if (w.heatId !== e.id) { w.heatId = e.id; w.heat = 0; }
-    if (f.hurt(e, a.dmg, 'beam')) w.heat++;
-    if (e.dead) { w.heatId = 0; w.heat = 0; }
-    return;
-  }
-  f.hurt(e, a.dmg, 'shot');
+// ---------- weapons: fire by themselves ----------
+const WEAPON = {
+  blaster(f, w) {
+    const T = TUNE.blaster;
+    w.cd -= STEP;
+    if (w.cd > 0) return;
+    w.cd += T.every;
+    f.pb.push({ k: 'shot', lane: f.lane, x: f.lane, y: 0.5, v: T.speed, dmg: L(T.dmg, w.lvl) });
+    f.ev('shot', f.lane, 0, { k: 'blaster' });
+  },
+  // a steady beam into the first enemy of the lane: the longer it stays on one target, the harder it burns
+  beam(f, w) {
+    const T = TUNE.beam, e = f.first(f.lane);
+    w.on = !!e;
+    if (!e) { w.tg = 0; w.ramp = Math.max(0, w.ramp - STEP); return; }
+    if (e.id !== w.tg) { w.tg = e.id; w.ramp *= 0.5; }   // a new target: half the heat is kept
+    w.by = e.y;
+    w.blocked = !!(e.guard || e.armor);
+    if (w.blocked) return;
+    w.ramp = Math.min(1, w.ramp + STEP / T.ramp);
+    f.hurt(e, (T.from + (L(T.to, w.lvl) - T.from) * w.ramp) * STEP, 'beam');
+    w.cd -= STEP;
+    if (w.cd <= 0) { w.cd = 0.14; f.ev('shot', f.lane, e.y, { k: 'beam' }); }
+  },
+  // homing missiles with a blast: they find an enemy in any lane
+  missiles(f, w) {
+    const T = TUNE.missiles;
+    w.cd -= STEP;
+    if (w.cd > 0) return;
+    const tg = f.lowest();
+    if (!tg) { w.cd = 0.2; return; }   // nothing to chase: hold the fire
+    w.cd += L(T.every, w.lvl);
+    const n = L(T.n, w.lvl);
+    for (let i = 0; i < n; i++) f.pb.push({ k: 'missile', lane: f.lane, x: f.lane + (i - (n - 1) / 2) * 0.4, y: 0.4, v: T.speed, dmg: T.dmg, tg: tg.id });
+    f.ev('shot', f.lane, 0, { k: 'missiles' });
+  },
+};
+// a missile has arrived
+export function missileBlast(f, p) {
+  const lane = Math.round(p.x);
+  f.ev('boom', lane, p.y, { k: 'missile' });
+  let direct = null;
+  for (const e of f.enemies) if (!e.dead && e.id === p.tg && close(e, lane, p.y)) direct = e;
+  if (direct) f.hurt(direct, p.dmg, 'blast');
+  for (const e of [...f.enemies]) if (!e.dead && e !== direct && close(e, lane, p.y)) f.hurt(e, TUNE.missiles.splash, 'blast');
 }
 
 // ---------- engines: the maneuver on the button ----------
-export function canAct(f) {
-  const e = f.engine;
-  if (e.cd > 0 || e.on) return false;
-  if (e.id === 'ram') return f.energy >= TUNE.ram.cost && !!f.first(f.lane);
+export function engineAct(f) {
+  const e = f.engine, T = TUNE[e.id];
+  if (e.cd > 0 || e.act > 0) return false;
+  e.cd = L(T.cd, e.lvl);
+  e.act = L(T.t, e.lvl);
+  f.ev('act', f.lane, 0, { k: e.id });
   return true;
 }
-export function act(f) {
-  const e = f.engine, T = TUNE[e.id];
-  e.cd = L(T.cd, e.lvl);
-  f.ev('act', f.lane, 0, { k: e.id });
-  if (e.id === 'dash') e.on = true;
-  else if (e.id === 'chrono') f.energy += T.energy;
-  else {
-    const tg = f.first(f.lane);
-    f.energy -= T.cost;
-    f.ev('shot', tg.lane, tg.row, { k: 'ram', from: f.lane, id: tg.id });
-    f.hurt(tg, L(T.dmg, e.lvl), 'ram');
-  }
+function engineTick(f) {
+  const e = f.engine;
+  if (e.act > 0) {
+    e.act -= STEP;
+    if (e.id === 'chrono') f.slow = TUNE.chrono.slow;
+    if (e.act <= 0) f.ev('actEnd', f.lane, 0, { k: e.id });
+  } else e.cd = Math.max(0, e.cd - STEP);
 }
+// nothing can hit the ship now (the dash)
+export const phased = (f) => f.engine.id === 'dash' && f.engine.act > 0;
+// the ram's shield covers this lane now
+export const rammed = (f, lane) => f.engine.id === 'ram' && f.engine.act > 0 && Math.abs(lane - f.lane) <= L(TUNE.ram.wide, f.engine.lvl);
 
-// ---------- shields ----------
-// the shield takes a hit (from: the enemy who fired, if any); true when the rest of the enemy's attacks are off
-export function shieldHit(f, from) {
+// ---------- shields: cells that come back in the fight ----------
+function shieldTick(f) {
   const sh = f.shield, T = TUNE[sh.id];
-  sh.cells--;
-  f.ev('shield', f.lane, 0, { k: sh.id, left: sh.cells });
-  if (sh.id === 'mirror' && from && !from.dead) { f.ev('shot', from.lane, from.row, { k: 'reflect', from: f.lane, id: from.id }); f.hurt(from, L(T.dmg, sh.lvl), 'blast'); }
-  if (sh.id === 'nova' && sh.cells === 0) {
-    sh.wait = L(T.wait, sh.lvl);
-    f.ev('nova', f.lane, 0);
-    for (const e of [...f.enemies]) if (!e.dead) f.hurt(e, L(T.dmg, sh.lvl), 'blast');
-    return true;
-  }
-  return false;
+  if (sh.cells >= sh.max) return;
+  sh.wait -= STEP;
+  if (sh.wait > 0) return;
+  if (sh.id !== 'accu') { sh.cells = sh.max; f.ev('charged', f.lane, 0); return; }   // (the mirror's one cell, the nova's two at once)
+  sh.prog += STEP / T.per;
+  if (sh.prog >= 1) { sh.prog = 0; sh.cells++; f.ev('charged', f.lane, 0); }
 }
-// a new turn: what comes back
-export function shieldTurn(f) {
-  const sh = f.shield;
-  if (sh.id === 'nova') { if (sh.cells === 0 && --sh.wait <= 0) { sh.cells = sh.max; f.ev('charged', f.lane, 0); } return; }
-  if (sh.id === 'mirror' && !f.hitLast && sh.cells < sh.max) { sh.cells++; f.ev('charged', f.lane, 0); }
+// the shield takes a hit (shot: it was a shot, not a hull)
+export function shieldHit(f, shot) {
+  const sh = f.shield, T = TUNE[sh.id];
+  sh.cells--; sh.prog = 0; sh.wait = L(T.wait, sh.lvl);
+  f.ev('shield', f.lane, 0, { k: sh.id, left: sh.cells });
+  if (sh.id === 'mirror' && shot) f.pb.push({ k: 'reflect', lane: f.lane, x: f.lane, y: 0.5, v: 12, dmg: T.dmg });
+  if (sh.id === 'nova' && sh.cells === 0) {
+    const reach = L(T.reach, sh.lvl);
+    for (const b of f.eb) if (Math.abs(b.lane - f.lane) <= reach) b.dead = true;
+    f.ev('nova', f.lane, 0, { reach });
+    for (const e of [...f.enemies]) if (!e.dead) f.hurt(e, T.dmg, 'blast');
+  }
 }
 
-// ---------- auxiliaries: after the ship's turn ----------
-export function auxEnd(f) {
-  for (const a of f.aux) {
-    if (a.id === 'drones') {
-      const lanes = [f.lane - 1, f.lane + 1];
-      if (L(TUNE.drones.own, a.lvl)) lanes.push(f.lane);
-      for (const lane of lanes) {
-        const e = lane >= 0 && lane < LANES ? f.first(lane) : null;
-        if (!e) continue;
-        f.ev('shot', e.lane, e.row, { k: 'drone', from: lane, id: e.id });
-        f.hurt(e, TUNE.drones.dmg, 'drone');
-      }
-    } else if (a.id === 'mines') {
-      if (--a.cd > 0) continue;
-      a.cd = L(TUNE.mines.every, a.lvl);
-      if (!f.mines.some((m) => m.lane === f.lane && m.row <= 1)) f.mines.push({ id: f.nextId++, lane: f.lane, row: 0 });
-    }
-  }
-}
-// the ship's mines drift up; one goes off at the first enemy it meets (now or when the enemy comes down onto it)
-export function minesStep(f, move) {
+// ---------- auxiliaries: work by themselves ----------
+const AUX = {
+  drones(f, a) {
+    const T = TUNE.drones;
+    a.cd -= STEP;
+    if (a.cd > 0) return;
+    a.cd += T.every;
+    const lanes = [f.lane - 1, f.lane + 1];
+    if (L(T.own, a.lvl)) lanes.push(f.lane);
+    for (const lane of lanes) if (lane >= 0 && lane < LANES && f.first(lane)) { f.pb.push({ k: 'drone', lane, x: lane, y: 0.5, v: 12, dmg: T.dmg }); f.ev('shot', lane, 0, { k: 'drone' }); }
+  },
+  mines(f, a) {
+    const T = TUNE.mines;
+    a.cd -= STEP;
+    if (a.cd > 0) return;
+    if (f.mines.some((m) => m.lane === f.lane)) { a.cd = 0.2; return; }   // one a lane
+    a.cd = L(T.every, a.lvl);
+    f.mines.push({ id: f.nextId++, lane: f.lane, y: 0.9, life: T.life });
+  },
+  // shoots down the lowest shot coming down the ship's lane
+  pd(f, a) {
+    a.cd -= STEP;
+    if (a.cd > 0) return;
+    let best = null;
+    for (const b of f.eb) if (!b.dead && b.lane === f.lane && b.y < TUNE.pd.range && (!best || b.y < best.y)) best = b;
+    if (!best) { a.cd = 0; return; }
+    best.dead = true;
+    a.cd = L(TUNE.pd.cd, a.lvl);
+    f.ev('pd', best.lane, best.y);
+  },
+  tractor() {},
+};
+// the ship's mines: one goes off when something comes down onto it
+export function minesTick(f) {
   const T = TUNE.mines;
   for (const m of f.mines) {
-    if (m.dead) continue;
-    if (move) m.row++;
-    let hit = null;
-    for (const e of f.enemies) if (!e.dead && !e.gone && e.lane === m.lane && e.row >= 1 && e.row <= m.row && !f.kindOf(e).soft && (!hit || e.row > hit.row)) hit = e;
-    if (hit) {
+    m.life -= STEP;
+    if (m.life <= 0) { m.dead = true; continue; }
+    for (const e of f.enemies) {
+      if (e.dead || e.gone || e.lane !== m.lane || e.y > m.y + 0.35 || e.y < m.y - 0.5) continue;
       m.dead = true;
-      f.ev('boom', hit.lane, hit.row, { k: 'mine' });
-      f.hurt(hit, T.dmg, 'blast');
-      for (const q of [...f.enemies]) if (!q.dead && q !== hit && near(q, hit)) f.hurt(q, T.splash, 'blast');
-    } else if (m.row > TOP) m.dead = true;
+      f.ev('boom', m.lane, m.y, { k: 'mine' });
+      f.hurt(e, T.dmg, 'blast');
+      for (const q of [...f.enemies]) if (!q.dead && q !== e && close(q, m.lane, m.y)) f.hurt(q, T.splash, 'blast');
+      break;
+    }
   }
   f.mines = f.mines.filter((m) => !m.dead);
 }
-export const pdOf = (f) => f.aux.find((a) => a.id === 'pd');
 export function tractorOf(f) {
   const a = f.aux.find((q) => q.id === 'tractor');
   return a ? { reach: L(TUNE.tractor.reach, a.lvl), gain: L(TUNE.tractor.gain, a.lvl) } : { reach: 0, gain: 1 };
+}
+export function modulesTick(f) {
+  engineTick(f);
+  shieldTick(f);
+  if (f.winning) { f.weapon.on = false; return; }
+  WEAPON[f.weapon.id](f, f.weapon);
+  for (const a of f.aux) AUX[a.id](f, a);
+  minesTick(f);
 }

@@ -1,12 +1,13 @@
-// What every part of the rules shares: the field and the seeded generator. The rules (core.js and the files it uses)
-// have no drawing and no browser in them, and a fight's whole state is plain data: it can be copied, so a bot can
-// try a turn before making it.
+// What every part of the rules shares: the field, the step, the seeded generator. The rules (core.js and the files it
+// uses) have no drawing and no browser in them: a fight runs in fixed steps of STEP seconds from a seed, so it is the
+// same on every device and a bot can play it in the tests.
 //
 // The field is LANES lanes wide and ROWS rows deep. The ship stands in row 0 and only changes lanes; the enemy's
-// ships hold the two top rows; what flies down at the ship (gnats, rocks, mines) crosses the rows between.
+// ships hold the two top rows and fire down their own lanes; what flies at the ship crosses the rows between.
 export const LANES = 5;
 export const ROWS = 7;
 export const TOP = ROWS - 1;
+export const STEP = 1 / 60;
 export const W = 9;             // (the width of the field for the sounds' left and right)
 
 // mulberry32, one step: the state is a number kept by the caller

@@ -112,7 +112,7 @@ test('the bot flies: the middling one gets through the first sector, the ace win
   // (a run can be lost even by the ace: two of three are to be won)
   const runs = [2, 4, 5].map((k) => playRun(Fight, R, k * 7919, 'ace')), wins = runs.filter((r) => r.phase === 'won');
   assert.ok(wins.length >= 2, `the ace won ${wins.length} runs of 3`);
-  for (const r of wins) assert.ok(r.time > 70 && r.time < 180, `${r.time} turns in a run`);
+  for (const r of wins) assert.ok(r.time > 240 && r.time < 720, `${r.time.toFixed(0)} s of fights in a run`);
 });
 
 test('words: every module, kind of node and goal has its English words', () => {

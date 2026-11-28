@@ -1,9 +1,9 @@
 """The game in Chromium: pwpy e2e/play.py [game-kit checkout]
 
 - the home screen; play opens the sector's map with nodes to fly to; a node starts its fight;
-- a fight by turns, with taps: a tap on another lane flies there for energy, a tap on the ship's own lane fires, the
-  maneuver button works and recharges, the end of the turn lets the enemy do what it showed; the first fights show
-  the hints; pause holds everything; the bot (?bot) fights with no errors, with every module on the ship;
+- a fight in real time on five lanes: a finger on the strip under the field puts the ship into the lane above it
+  (a lane at a time), the ship fires by itself, a second finger and the button are the maneuver, the arrow keys
+  step; the first fights show the hints; pause stops the world; the bot (?bot) fights with every module on the ship;
 - every kind of enemy is drawn with no errors (all of them put into one fight);
 - a run through the real screens (the fights are ended by the check): the reward card installs a module, the
   shipyard sells a level and a repair, the boss leads into the next sector; a reload in the middle goes on from the
@@ -33,16 +33,15 @@ def main():
         page = ctx.new_page()
         errors = watch_errors(page)
         mode = lambda: page.evaluate('__warp.mode')  # noqa: E731
-        ready = lambda: page.wait_for_function('__warp.mode === "fight" && !__warp.waiting', timeout=8000)  # noqa: E731
+        ready = lambda: page.wait_for_function('__warp.mode === "fight"', timeout=8000)  # noqa: E731
 
         def settle(want=None):
             page.wait_for_function('__warp.mode !== "fight"' if not want else f'__warp.mode === "{want}"', timeout=8000)
             page.wait_for_timeout(350)
 
-        def tap(lane):
-            x, y = page.evaluate(f'__warp.spot({lane})')
-            page.mouse.click(x, y)
-            page.wait_for_timeout(120)
+        def strip(lane):   # a point of the finger's strip under the field, under a lane
+            x, y = page.evaluate(f'__warp.spot({lane}, -0.5)')
+            return x, y + 40
 
         # ---- home, map, a fight ----
         page.goto(base + '/?seed=5')
@@ -60,34 +59,36 @@ def main():
         page.click('#infoSheet .ob')
         page.click('.node.can >> nth=0')
         ready()
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(600)
         page.screenshot(path=str(OUT / 'fight.png'))
         c.ok(page.is_visible('#goal') and len(page.inner_text('#goal')) > 5, 'fight: the goal is told')
         c.ok(page.is_visible('#hint') and page.locator('#hint span').count() == 3, 'fight: the first fights show how to play')
         # an empty field with one target, to try the controls on
-        page.evaluate('''(() => { const f = __warp.fight; f.enemies = []; f.marks = []; f.type = 'drill'; f.enc = {};
-          const e = f.spawn('wreck', 3, 5, { hp: 50, hpMax: 50 }); window.__target = e; })()''')
-        lane0 = page.evaluate('__warp.fight.lane')
-        tap(lane0)
-        c.ok(page.evaluate('__warp.fight.energy') == 3, 'fight: a tap on the own lane with nothing in it does not fire')
-        tap(3)
-        c.ok(page.evaluate('[__warp.fight.lane, __warp.fight.energy]') == [3, 2], 'fight: a tap on another lane flies there for a point of energy')
-        tap(3)
-        c.ok(page.evaluate('[__target.hp, __warp.fight.energy]') == [48, 1], 'fight: a tap on the own lane fires')
-        page.dispatch_event('#btnFire', 'pointerdown')
-        c.ok(page.evaluate('[__target.hp, __warp.fight.energy]') == [46, 0], 'fight: so does the fire button')
+        page.evaluate('''(() => { const f = __warp.fight; f.enemies = []; f.eb = []; f.beams = []; f.type = 'drill'; f.enc = {};
+          window.__target = f.spawn('wreck', 4, 4, { hp: 50, hpMax: 50 }); })()''')
+        x, y = strip(4)
+        page.mouse.move(x, y); page.mouse.down()
+        page.wait_for_timeout(500)
+        c.ok(page.evaluate('__warp.fight.lane') == 4, 'fight: a finger on the strip puts the ship into the lane above it')
+        x, y = strip(0)
+        page.mouse.move(x, y, steps=3)
+        page.wait_for_timeout(500)
+        c.ok(page.evaluate('__warp.fight.lane') == 0, 'fight: the ship follows the finger along the strip')
+        x, y = strip(4)
+        page.mouse.move(x, y, steps=3)
+        page.wait_for_timeout(1200)
+        page.mouse.up()
+        c.ok(page.evaluate('__target.hp') < 50, 'fight: the ship fires up its lane by itself')
         page.dispatch_event('#btnAct', 'pointerdown')
-        tap(0)
-        c.ok(page.evaluate('[__warp.fight.lane, __warp.fight.energy, __warp.fight.engine.cd > 0]') == [0, 0, True], 'fight: the maneuver (a dash) makes the next move free and recharges')
-        page.wait_for_function('__warp.fight.turn === 2 && !__warp.waiting', timeout=4000)
-        c.ok(page.evaluate('__warp.fight.energy') == 3, 'fight: with nothing left to do the turn ends by itself')
-        page.dispatch_event('#btnEnd', 'pointerdown')
-        page.wait_for_function('__warp.fight.turn === 3 && !__warp.waiting', timeout=4000)
+        c.ok(page.evaluate('__warp.fight.engine.cd') > 0, 'fight: the maneuver button fires the engine')
+        page.keyboard.press('ArrowLeft')
+        c.ok(page.evaluate('__warp.fight.lane') == 3, 'fight: the arrow keys step a lane')
         page.click('#btnPause')
-        c.ok(mode() == 'pause', 'pause')
+        t0 = page.evaluate('__warp.fight.t'); page.wait_for_timeout(400)
+        c.ok(mode() == 'pause' and page.evaluate('__warp.fight.t') == t0, 'pause stops the world')
         page.click('#btnResume')
-        page.keyboard.press('ArrowRight')
-        c.ok(mode() == 'fight' and page.evaluate('__warp.fight.lane') == 1, 'fight: resumed; the arrow keys fly too')
+        page.wait_for_timeout(200)
+        c.ok(mode() == 'fight' and page.evaluate('__warp.fight.t') > t0, 'fight: resumed')
 
         # ---- a run through the screens ----
         seen = set()
@@ -123,14 +124,14 @@ def main():
         page.click('#yardSlots .buy >> nth=0'); page.wait_for_timeout(150)
         c.ok(page.evaluate('__warp.run.scrap') == 28, 'shipyard: nothing is sold for scrap one has not got')
         page.click('#btnBoss'); page.wait_for_function('__warp.mode === "fight" && __warp.fight.type === "boss"')
-        ready(); page.wait_for_timeout(500)
+        page.wait_for_timeout(2500)
         page.screenshot(path=str(OUT / 'boss.png'))
         page.evaluate(WIN); settle('reward')
         c.ok(page.locator('#offers button').count() == 3 and page.evaluate('__warp.run.hull') == 6, 'boss: three modules to choose from, the hull patched up')
         page.click('#btnSkip'); settle('map')
         c.ok(page.inner_text('#mapSector').endswith('2/3'), 'the next sector opens')
         page.click('.node.can >> nth=0'); ready()
-        page.evaluate('(() => { const f = __warp.fight; f.shield.cells = 0; f.hull = 1; f.hitShip(9, { body: true }); })()')
+        page.evaluate('(() => { const f = __warp.fight; f.shield.cells = 0; f.inv = 0; f.hull = 1; f.hitShip(9, { pierce: true }); })()')
         settle('over')
         page.screenshot(path=str(OUT / 'over.png'))
         c.ok(page.inner_text('#overTitle') == 'Ship lost', 'a lost fight shows the card')
@@ -141,16 +142,16 @@ def main():
         for i, build in enumerate(['missiles.2,chrono,nova,drones,mines', 'beam.2,ram,mirror,pd,tractor', 'blaster.2,dash.2,accu.2']):
             page.goto(base + f'/?seed={3 + i}&bot=ace&fight=fleet&depth=6&build={build}')
             page.wait_for_selector('#home:not([hidden])'); page.click('#btnPlay')
-            page.wait_for_function('__warp.mode !== "fight" || __warp.fight.turn >= 4', timeout=30000)
+            page.wait_for_function('__warp.mode !== "fight" || __warp.fight.t >= 8', timeout=30000)
             page.screenshot(path=str(OUT / f'bot{i}.png'))
             c.ok(page.evaluate('__warp.fight ? __warp.fight.kills : 1') > 0, f'the bot fights with {build}')
         page.goto(base + '/?seed=4&fight=chase&depth=9')
         page.wait_for_selector('#home:not([hidden])'); page.click('#btnPlay')
         ready()
         page.evaluate('''(async () => { const { ENEMIES } = await import('./enemies.js'); const f = __warp.fight; let i = 0;
-          for (const k of Object.keys(ENEMIES)) { f.spawn(k, i % 5, 2 + Math.floor(i / 5), { big: true, ore: true }); i++; }
-          f.plan(); })()''')
-        page.wait_for_timeout(900)
+          for (const k of Object.keys(ENEMIES)) { f.spawn(k, i % 5, 2 + Math.floor(i / 5) * 1.3, { big: true, ore: true, cd: 0.3 }); i++; }
+          f.bullet(1, 3); f.beam(3, 0.6, {}); })()''')
+        page.wait_for_timeout(400)
         page.screenshot(path=str(OUT / 'all.png'))
         for name, vp in [('landscape', {'width': 844, 'height': 390}), ('tablet', {'width': 820, 'height': 1180})]:
             page.set_viewport_size(vp); page.wait_for_timeout(700)

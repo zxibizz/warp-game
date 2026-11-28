@@ -1,19 +1,21 @@
-// A fight, by turns, with no drawing and no browser. The ship stands in one of LANES lanes. In its turn it has
-// ENERGY points: a step to the next lane costs one, a shot one; the engine's maneuver is on a button and recharges.
-// Then the enemy does what it showed it would (e.aim, f.marks): the player always answers what he sees.
+// A fight in real time on five lanes, with no drawing and no browser. The ship stands in one lane and fires up it by
+// itself; the player steps from lane to lane and has one maneuver. The enemy's ships fire down their own lanes and
+// light up before a shot, so what is coming is always seen: a shot flying down a lane, a lane lit before a line of
+// fire, a rock on its way. Fixed steps of STEP seconds from a seed (base.js); the whole state is plain data.
 //
-// Health comes in whole cells: a shot takes one, a collision as much as the thing weighs. The shield is full again
-// at every fight (how it holds during one is the shield module's own way), the hull is mended only at the shipyard.
-// The whole state is plain data: clone() copies a fight, so a bot can try a turn before making it.
-import { LANES, TOP, W, rngStep } from './base.js';
-import { ENERGY, TUNE, L, modState, aimOf, canFire, fire, canAct, act, shieldHit, shieldTurn, auxEnd, minesStep, pdOf, tractorOf } from './modules.js';
+// Health comes in whole cells: a shot takes one, a collision as much as the thing weighs. The shield's cells come
+// back during the fight, the hull's do not come back at all (only at the shipyard).
+import { LANES, TOP, STEP, W, rngStep } from './base.js';
+import { modState, modulesTick, engineAct, shieldHit, missileBlast, phased, rammed, tractorOf } from './modules.js';
 import { ENEMIES } from './enemies.js';
 import { ENCOUNTERS } from './encounters.js';
 
 export const HULL = 6;          // hull cells of a new ship
-export const TOUGH = 0.3;       // a sector adds this much to the enemies' hulls
+export const TOUGH = 0.25;      // a sector adds this much to the enemies' hulls
+export const PACE = 0.2;        // … and to how often they fire
+export const SHOT_V = 4.5;      // an enemy's shot flies this many rows a second (a little faster in every next sector)
 export const START = { weapon: { id: 'blaster', lvl: 1 }, engine: { id: 'dash', lvl: 1 }, shield: { id: 'accu', lvl: 1 }, aux: [] };
-export { ENERGY };
+const MAX_EB = 120, MAX_ENEMIES = 40;
 
 export class Fight {
   constructor(spec) {
@@ -21,16 +23,16 @@ export class Fight {
     const { seed = 1, type = 'fleet', depth = 0, ship = {}, carries = null } = spec;
     this.seed = seed >>> 0; this.rs = this.seed;
     this.type = type; this.depth = depth; this.sector = Math.floor(depth / 4); this.carries = carries;
-    this.turn = 1; this.energy = ENERGY; this.lane = 2;
+    this.pace = 1 + PACE * this.sector;
+    this.t = 0; this.slow = 1; this.lane = 2; this.inv = 0;
     this.hullMax = ship.hullMax ?? HULL; this.hull = ship.hull ?? this.hullMax;
     this.weapon = modState(ship.weapon ?? START.weapon); this.engine = modState(ship.engine ?? START.engine); this.shield = modState(ship.shield ?? START.shield);
     this.aux = (ship.aux ?? []).filter((a) => a && a.id).map(modState);
-    this.enemies = []; this.mines = []; this.drops = []; this.marks = [];
+    this.enemies = []; this.eb = []; this.pb = []; this.mines = []; this.drops = []; this.beams = [];
     this.nextId = 1; this.scrapF = 0; this.kills = 0; this.hits = 0;
-    this.hitLast = false; this.cancel = false; this.over = false; this.won = false; this.lost = false; this.left = false;
-    this.events = []; this.enc = {}; this.claimed = [];
+    this.over = false; this.won = false; this.winning = false; this.lost = false; this.left = false; this.endT = 0;
+    this.events = []; this.enc = {};
     ENCOUNTERS[type].init(this);
-    this.plan();
   }
   clone() {
     const c = new Fight(), ev = this.events;
@@ -40,18 +42,40 @@ export class Fight {
     return c;
   }
   get scrap() { return Math.floor(this.scrapF + 1e-6); }
-  result() { return { won: this.won, hull: Math.max(0, this.hull), scrap: this.scrap, time: this.turn, kills: this.kills, hits: this.hits }; }
+  result() { return { won: this.won, hull: Math.max(0, this.hull), scrap: this.scrap, time: this.t, kills: this.kills, hits: this.hits }; }
   progress() { return Math.min(1, Math.max(0, ENCOUNTERS[this.type].progress(this))); }
+
+  // ---------- the player ----------
+  // a step to the next lane (dir: −1 or 1)
+  go(dir) {
+    const lane = this.lane + dir;
+    if (this.lost || this.winning || lane < 0 || lane >= LANES) return false;
+    this.lane = lane;
+    this.ev('move', lane, 0);
+    return true;
+  }
+  act() { return !this.lost && !this.winning && engineAct(this); }
+  canLeave() { const E = ENCOUNTERS[this.type]; return !this.lost && !this.winning && !!E.canLeave && E.canLeave(this); }
+  leave() { if (!this.canLeave()) return false; this.left = true; return true; }
 
   // ---------- what the modules, the enemies and the fights use ----------
   rand() { const [s, v] = rngStep(this.rs); this.rs = s; return v; }
   int(n) { return Math.floor(this.rand() * n); }
-  kindOf(e) { return ENEMIES[e.kind]; }
-  ev(type, lane, row, more) { const e = { type, lane, row, x: ((lane + 0.5) * W) / LANES }; if (more) Object.assign(e, more); this.events.push(e); }
-  // the first enemy up a lane
+  ev(type, lane, y, more) { const e = { type, lane, y, x: ((lane + 0.5) * W) / LANES }; if (more) Object.assign(e, more); this.events.push(e); }
+  // the first enemy up a lane (the one a shot up it would hit)
   first(lane) {
     let best = null;
-    for (const e of this.enemies) if (!e.dead && !e.gone && e.lane === lane && e.row >= 1 && (!best || e.row < best.row)) best = e;
+    for (const e of this.enemies) if (!e.dead && !e.gone && e.lane === lane && e.y > 0.3 && e.y < TOP + 0.6 && (!best || e.y < best.y)) best = e;
+    return best;
+  }
+  // the lowest enemy a missile may chase: one that fights before a rock or a wreck, never an armored one
+  lowest() {
+    let best = null, bs = 1e9;
+    for (const e of this.enemies) {
+      if (e.dead || e.gone || e.armor || e.y > TOP + 0.6 || e.y < 0.3) continue;
+      const s = e.y + (ENEMIES[e.kind].neutral ? 20 : 0);
+      if (s < bs) { bs = s; best = e; }
+    }
     return best;
   }
   boss() { for (const e of this.enemies) if (!e.dead && (e.kind === 'core' || e.kind === 'ace')) return e; return null; }
@@ -61,30 +85,28 @@ export class Fight {
     for (let row = TOP - 1; row <= TOP; row++) for (let lane = 0; lane < LANES; lane++) if (!this.holder(lane, row)) out.push([lane, row]);
     return out;
   }
-  holder(lane, row) { return this.enemies.find((e) => !e.dead && !e.gone && e.lane === lane && e.row === row && !ENEMIES[e.kind].speed); }
+  holder(lane, row) { return this.enemies.find((e) => !e.dead && !e.gone && !e.fall && e.lane === lane && e.sy === row); }
   // a ship of the top rows steps a lane aside, if the place is free
   shift(e, d) {
     const lane = e.lane + d;
-    if (!d || lane < 0 || lane >= LANES || this.holder(lane, e.row)) return false;
+    if (!d || lane < 0 || lane >= LANES || this.holder(lane, e.sy)) return false;
     e.lane = lane;
-    this.ev('step', e.lane, e.row, { id: e.id });
     return true;
   }
-  spawn(kind, lane, row, o) {
+  spawn(kind, lane, y, o) {
+    if (this.enemies.length >= MAX_ENEMIES) return null;
     const E = ENEMIES[kind];
     const hp = Math.round(E.hp * (E.neutral || E.hazard ? 1 : 1 + TOUGH * this.sector));
-    const e = { id: this.nextId++, kind, lane, row, hp, hpMax: hp, cd: 0, aim: null, guard: false, armor: false, dead: false, gone: false };
+    const e = { id: this.nextId++, kind, lane, y, sy: y, hp, hpMax: hp, cd: 0, fall: 0, arm: false, on: false, guard: false, armor: false, flash: 0, dead: false, gone: false };
     if (o) Object.assign(e, o);
     if (E.init) E.init(this, e);
     this.enemies.push(e);
-    this.ev('spawn', lane, row, { id: e.id });
     return e;
   }
   hurt(e, dmg, src) {
     if (e.dead || e.gone) return false;
-    if (e.armor || (e.guard && src !== 'blast' && src !== 'ram')) { this.ev('block', e.lane, e.row, { id: e.id }); return false; }
-    e.hp -= dmg;
-    this.ev('ehit', e.lane, e.row, { id: e.id, dmg });
+    if (e.armor || (e.guard && src !== 'blast')) { if (src !== 'beam') this.ev('block', e.lane, e.y); return false; }
+    e.hp -= dmg; e.flash = 0.1;
     if (e.hp <= 0) this.kill(e);
     return true;
   }
@@ -93,182 +115,129 @@ export class Fight {
     const E = ENEMIES[e.kind];
     e.dead = true;
     if (!E.neutral && !E.hazard) this.kills++;
-    this.ev('kill', e.lane, e.row, { id: e.id, k: e.kind, r: E.big ? 1 : 0.4 });
-    if (E.scrap) this.drop(e.lane, e.row, Math.round(E.scrap * (1 + 0.25 * this.sector)));
+    this.ev('kill', e.lane, e.y, { k: e.kind, r: E.big ? 1 : 0.4 });
+    if (E.scrap) this.drop(e.lane, e.y, Math.round(E.scrap * (1 + 0.25 * this.sector)));
     if (E.dead) E.dead(this, e);
   }
-  drop(lane, row, v) { this.drops.push({ id: this.nextId++, lane, row, v }); }
+  drop(lane, y, v) { this.drops.push({ id: this.nextId++, lane, y, v }); }
   take(d) { d.dead = true; this.scrapF += d.v * tractorOf(this).gain; this.ev('pick', d.lane, 0, { v: d.v }); }
-  // a hit on the ship: the interceptor shoots a shot down, the shield takes a hit if it has a cell (unless the shot
-  // goes through shields), else the hull does
-  hitShip(dmg, { from = null, pierce = false, body = false } = {}) {
-    if (this.lost) return;
-    const pd = body ? null : pdOf(this);
-    if (pd && pd.cd <= 0) { pd.cd = L(TUNE.pd.cd, pd.lvl) + 1; this.ev('pd', this.lane, 0); return; }
-    this.hits++; this.hitLast = true;
-    if (!pierce && this.shield.cells > 0) { if (shieldHit(this, from)) this.cancel = true; return; }
-    this.hull -= dmg;
+  // a shot down a lane
+  bullet(lane, y) {
+    if (this.eb.length >= MAX_EB) return;
+    this.eb.push({ lane, y, v: SHOT_V * (1 + 0.08 * this.sector), born: this.t, dead: false });
+    this.ev('eshot', lane, y);
+  }
+  // a line of fire along a whole lane: lit for `warn` seconds, then it strikes (below: it comes from under the ship)
+  beam(lane, warn, { pierce = false, owner = 0, below = false } = {}) {
+    this.beams.push({ lane, warn, warn0: warn, fire: 0.25, pierce, owner, below, fired: false });
+    this.ev('warn', lane, 0);
+  }
+  // a hit on the ship: the shield takes it if it has a cell (unless the hit goes through shields), else the hull does
+  hitShip(dmg, { pierce = false, shot = false } = {}) {
+    if (this.inv > 0 || this.lost || this.winning || phased(this)) return false;
+    this.hits++;
+    if (!pierce && this.shield.cells > 0) { this.inv = 0.4; shieldHit(this, shot); return true; }
+    this.hull -= dmg; this.inv = 1;
+    this.shield.wait = Math.max(this.shield.wait, 1.5);
     this.ev('hull', this.lane, 0, { left: this.hull });
-    if (this.hull <= 0) { this.hull = 0; this.lost = this.over = true; this.ev('lose', this.lane, 0); }
-  }
-  // what will come at each lane after the ship's turn: [{ lane, dmg, delay, pierce, body, from }]
-  threats() {
-    const out = [];
-    for (const e of this.enemies) {
-      if (e.dead || e.gone) continue;
-      if (e.aim) for (const lane of e.aim.lanes) out.push({ lane, dmg: e.aim.dmg, delay: e.aim.delay || 0, pierce: !!e.aim.pierce, body: false, from: e.id });
-      const E = ENEMIES[e.kind];
-      if (E.speed && e.row - E.speed <= 0) out.push({ lane: e.lane, dmg: e.touch ?? E.touch ?? 1, delay: 0, pierce: false, body: true, from: e.id });
-    }
-    for (const m of this.marks) for (const lane of m.lanes) out.push({ lane, dmg: m.dmg, delay: m.delay || 0, pierce: false, body: false, from: 0 });
-    return out;
-  }
-
-  // Aiming brackets the ship: the ship's lane for the first who aims in a turn, the lanes next to it for the next
-  // two (the side by turns); whoever aims after them fires at the ship's lane too — staying there costs more, but
-  // the bracket is never wider than three lanes.
-  aimLane() {
-    for (const d of [0, 1]) for (const s of this.turn % 2 ? [1, -1] : [-1, 1]) {
-      const lane = this.lane + d * s;
-      if (lane >= 0 && lane < LANES && !this.claimed.includes(lane)) { this.claimed.push(lane); return lane; }
-    }
-    return this.lane;
-  }
-  claim(lanes) { for (const l of lanes) if (!this.claimed.includes(l)) this.claimed.push(l); }
-
-  // ---------- the ship's turn ----------
-  aim() { return this.over ? null : aimOf(this); }
-  moveCost(lane) { return this.engine.on ? 0 : Math.abs(lane - this.lane); }
-  canMove(lane) { return !this.over && lane >= 0 && lane < LANES && lane !== this.lane && this.energy >= this.moveCost(lane); }
-  move(lane) {
-    if (!this.canMove(lane)) return false;
-    this.energy -= this.moveCost(lane);
-    this.engine.on = false;
-    this.ev('move', lane, 0, { from: this.lane });
-    this.lane = lane;
+    if (this.hull <= 0) { this.hull = 0; this.lost = true; this.endT = 1.2; this.ev('lose', this.lane, 0); }
     return true;
   }
-  canFire() { return !this.over && canFire(this); }
-  fire() { if (!this.canFire()) return false; fire(this); this.settle(); return true; }
-  canAct() { return !this.over && canAct(this); }
-  act() { if (!this.canAct()) return false; act(this); this.settle(); return true; }
-  canLeave() { const E = ENCOUNTERS[this.type]; return !this.over && !!E.canLeave && E.canLeave(this); }
-  leave() { if (!this.canLeave()) return false; this.left = true; this.settle(); return true; }
-  // anything left to do this turn? (else the turn may end by itself)
-  idle() {
-    if (this.over) return false;
-    if (this.canFire() || this.canAct() || this.canLeave()) return false;   // (a fight one can jump out of never ends a turn by itself)
-    for (let l = 0; l < LANES; l++) if (this.canMove(l)) return false;
-    return true;
-  }
-  settle() {
-    this.enemies = this.enemies.filter((e) => !e.dead && !e.gone);
-    this.drops = this.drops.filter((d) => !d.dead);
-    if (!this.over && ENCOUNTERS[this.type].done(this)) this.win();
-    return this.over;
-  }
-  // The fight is won: the scrap still flying is taken along.
+  // The fight is won. When the ship has flown through or jumped away, whoever was left stays behind; the escorts of
+  // a beaten boss blow up with it. The scrap still flying is taken along.
   win() {
-    this.over = this.won = true;
+    this.winning = true; this.endT = 1.2;
+    this.eb.length = 0; this.beams.length = 0;
+    const away = this.left || ENCOUNTERS[this.type].timed;
+    for (const e of this.enemies) { if (away || ENEMIES[e.kind].neutral || ENEMIES[e.kind].hazard) e.gone = true; else this.kill(e); }
     for (const d of this.drops) this.take(d);
     this.drops = [];
     this.ev('win', this.lane, 0);
   }
-  strike(aim, e) {
-    for (const lane of aim.lanes) {
-      const hit = lane === this.lane && !this.cancel;
-      this.ev('eshot', lane, 0, { from: e ? e.id : 0, fl: e ? e.lane : lane, fr: e ? e.row : -1, hit, self: !!aim.self });
-      if (hit) this.hitShip(aim.dmg, { from: e, pierce: aim.pierce });
-    }
-  }
 
-  // ---------- the enemy's turn ----------
-  endTurn() {
+  // ---------- a step ----------
+  step() {
+    this.events.length = 0;
     if (this.over) return;
-    auxEnd(this);
-    if (this.settle()) return;
-    this.hitLast = false; this.cancel = false;
-    // what was shown is done
-    for (const e of [...this.enemies]) {
-      if (e.dead || !e.aim) continue;
-      if (e.aim.delay > 0) { e.aim.delay--; continue; }
-      const aim = e.aim;
-      e.aim = null;
-      this.strike(aim, e);
-      if (aim.self) e.gone = true;
-      if (this.lost) return;
+    this.t += STEP;
+    if (this.lost || this.winning) {
+      this.endT -= STEP;
+      if (this.endT <= 0) { this.over = true; this.won = this.winning; }
+      return;
     }
-    for (const m of this.marks) { if (m.delay > 0) { m.delay--; continue; } m.done = true; this.strike(m, null); if (this.lost) return; }
-    this.marks = this.marks.filter((m) => !m.done);
-    // everything moves: the ship's mines up, the flying things down, the ships of the top rows aside
-    minesStep(this, true);
-    for (const e of [...this.enemies]) {
+    this.slow = 1;
+    this.inv = Math.max(0, this.inv - STEP);
+    modulesTick(this);
+    const dt = STEP * this.slow;
+    const E = ENCOUNTERS[this.type];
+    E.update(this, dt);
+    if (this.left || E.done(this)) { this.win(); return; }
+    // the enemies: the ships of the top rows act, the rest flies down
+    for (let i = 0, n = this.enemies.length; i < n; i++) {
+      const e = this.enemies[i];
       if (e.dead || e.gone) continue;
-      const E = ENEMIES[e.kind];
-      if (!E.speed) { if (E.move) E.move(this, e); continue; }
-      e.row -= E.speed;
-      if (e.row > 0) { this.ev('step', e.lane, e.row, { id: e.id }); continue; }
-      e.gone = true;
-      this.ev('pass', e.lane, 0, { id: e.id, hit: e.lane === this.lane && !this.cancel });
-      if (e.lane === this.lane && !this.cancel) this.hitShip(e.touch ?? E.touch ?? 1, { body: true });   // (a broken nova stops these too)
-      if (this.lost) return;
+      if (e.flash > 0) e.flash -= STEP;
+      const K = ENEMIES[e.kind];
+      if (K.tick) K.tick(this, e, dt);
+      if (!e.fall) continue;
+      e.y -= e.fall * dt;
+      if (e.y > 0.45) continue;
+      if (e.y < -0.7) { e.gone = true; continue; }
+      if (e.lane !== this.lane && !rammed(this, e.lane)) continue;
+      if (rammed(this, e.lane)) { this.ev('boom', e.lane, e.y, { k: 'ram' }); this.kill(e); e.gone = true; continue; }
+      if (this.hitShip(e.touch ?? K.touch ?? 1)) e.gone = true;   // (spent on the ship: no kill, no scrap — only the ram's burn counts)
     }
-    minesStep(this, false);
-    for (const e of [...this.enemies]) if (!e.dead && !e.gone && ENEMIES[e.kind].after) ENEMIES[e.kind].after(this, e);
-    ENCOUNTERS[this.type].update(this);
-    // scrap falls two rows a turn; what lands in the ship's lane (or near enough for a tractor) is taken
+    // the ship's shots
+    for (const p of this.pb) {
+      if (p.k === 'missile') {
+        const tg = this.enemies.find((e) => e.id === p.tg && !e.dead && !e.gone) || this.lowest();
+        if (!tg) { p.dead = true; continue; }
+        p.tg = tg.id;
+        const dx = tg.lane - p.x, dy = tg.y - p.y, d = Math.sqrt(dx * dx + dy * dy), m = p.v * STEP;
+        if (d <= m + 0.2) { p.x = tg.lane; p.y = tg.y; p.dead = true; missileBlast(this, p); continue; }
+        p.x += (dx / d) * m; p.y += (dy / d) * m;
+        continue;
+      }
+      p.y += p.v * STEP;
+      if (p.y > TOP + 1) { p.dead = true; continue; }
+      const e = this.first(p.lane);
+      if (!e || e.y - 0.35 > p.y) continue;
+      p.dead = true;
+      if (this.hurt(e, p.dmg, p.k)) this.ev('ehit', e.lane, e.y);
+    }
+    // the enemy's shots and lines of fire
+    for (const q of this.eb) {
+      if (q.dead) continue;
+      q.y -= q.v * dt;
+      if (q.y < -0.7) { q.dead = true; continue; }
+      if (q.y > 1.3 || (q.lane !== this.lane && !rammed(this, q.lane))) continue;
+      if (rammed(this, q.lane)) { q.dead = true; continue; }
+      if (q.y < 0.4 && q.y > -0.4 && this.hitShip(1, { shot: true })) q.dead = true;
+    }
+    for (const b of this.beams) {
+      if (b.owner && !b.fired && !this.enemies.some((e) => e.id === b.owner && !e.dead)) { b.fire = 0; continue; }
+      if (b.warn > 0) { b.warn -= dt; continue; }
+      if (!b.fired) { b.fired = true; this.ev('laser', b.lane, 0); }
+      b.fire -= dt;
+      if (b.lane === this.lane) this.hitShip(1, { pierce: b.pierce });
+    }
+    // scrap falls down its lane: taken in that lane (or near enough for a tractor)
     const reach = tractorOf(this).reach;
     for (const d of this.drops) {
-      d.row -= 2;
-      if (d.row > 0) continue;
-      if (Math.abs(d.lane - this.lane) <= reach) this.take(d); else { d.dead = true; this.ev('miss', d.lane, 0); }
+      d.y -= 2.2 * dt;
+      if (d.y > 0.5) continue;
+      if (Math.abs(d.lane - this.lane) <= reach) this.take(d);
+      else if (d.y < -0.6) { d.dead = true; this.ev('miss', d.lane, 0); }
     }
-    if (this.settle()) return;
-    // a new turn
-    this.turn++;
-    this.energy = ENERGY;
-    this.weapon.used = 0;
-    this.engine.cd = Math.max(0, this.engine.cd - 1); this.engine.on = false;
-    shieldTurn(this);
-    for (const a of this.aux) if (a.id === 'pd' && a.cd > 0) a.cd--;
-    this.plan();
-    this.ev('turn', this.lane, 0, { n: this.turn });
+    sweep(this.enemies, (e) => e.dead || e.gone);
+    sweep(this.pb, (p) => p.dead);
+    sweep(this.eb, (q) => q.dead);
+    sweep(this.drops, (d) => d.dead);
+    sweep(this.beams, (b) => b.fire <= 0);
   }
-  // the enemy decides what it will do after the ship's turn — and shows it
-  plan() {
-    this.claimed = [];
-    for (const e of this.enemies) if (!e.dead && e.aim) this.claim(e.aim.lanes);   // (what was aimed a turn ago stands)
-    for (const e of this.enemies) if (!e.dead && !e.gone && ENEMIES[e.kind].plan) ENEMIES[e.kind].plan(this, e);
-    const E = ENCOUNTERS[this.type];
-    if (E.plan) E.plan(this);
-    this.gap();
-  }
-  // A way out is always left: a lane no further than two steps from the ship that no shot will hit this turn. When
-  // the enemy's fire has taken them all, the one with the fewest guns on it (the further one of equals, and not one
-  // something is flying down) is let go: whoever aimed there holds their fire. What flies down a lane — a rock, a
-  // gnat, a kamikaze that picked the lane a turn ago — is no shot: it is seen ahead, and is not taken away.
-  gap() {
-    const guns = [], body = [];
-    const count = (lanes, delay) => { if (!delay) for (const l of lanes) guns[l] = (guns[l] || 0) + 1; };
-    for (const e of this.enemies) {
-      if (e.dead || e.gone) continue;
-      if (e.aim && e.aim.self) { if (!e.aim.delay) for (const l of e.aim.lanes) body[l] = true; } else if (e.aim) count(e.aim.lanes, e.aim.delay);
-      const E = ENEMIES[e.kind];
-      if (E.speed && e.row - E.speed <= 0) body[e.lane] = true;
-    }
-    for (const m of this.marks) count(m.lanes, m.delay);
-    const near = [];
-    for (let l = Math.max(0, this.lane - 2); l <= Math.min(LANES - 1, this.lane + 2); l++) near.push(l);
-    if (near.some((l) => !guns[l] && !body[l])) return;
-    const open = near.filter((l) => !body[l]);
-    if (!open.length) return;
-    open.sort((a, b) => guns[a] - guns[b] || Math.abs(b - this.lane) - Math.abs(a - this.lane));
-    const free = open[0];
-    for (const e of this.enemies) {
-      if (!e.aim || e.aim.delay || e.aim.self) continue;
-      e.aim.lanes = e.aim.lanes.filter((l) => l !== free);
-      if (!e.aim.lanes.length) e.aim = null;   // (holds its fire this turn)
-    }
-    for (const m of this.marks) if (!m.delay) m.lanes = m.lanes.filter((l) => l !== free);
-  }
+}
+function sweep(a, gone) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (!gone(a[i])) a[n++] = a[i];
+  a.length = n;
 }

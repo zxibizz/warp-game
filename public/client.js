@@ -1,9 +1,9 @@
 // The page: screens and input. The rules of a fight are in core.js, of a run in run.js, the drawing in view.js. The
 // shell (window, canvas, sound, saving, updates, languages, settings) comes from kit/.
 //
-// A fight goes by turns and is played with taps: a tap on another lane flies there, a tap on the ship's own lane
-// fires; the maneuver, the fire and the end of the turn are also buttons under the field — the fingers never cover
-// what happens. A run is saved whenever it changes (warp.run), so closing the game loses nothing but the fight being
+// A fight is in real time on five lanes. The ship fires by itself; a finger anywhere — best on the strip under the
+// field, where it covers nothing — puts the ship into the lane above it; a second finger (or the button by the pause,
+// or the space bar) is the maneuver. A run is saved whenever it changes (warp.run), so closing the game loses nothing but the fight being
 // fought: that one starts again, the same.
 import './lang.js';   // first: it puts the words into the page
 import { initNav, toHub, IN_HUB } from './hubnav.js';
@@ -16,7 +16,7 @@ import { initUpdate, home as updateHome } from './kit/update.js';
 import { addIcons, icon } from './kit/icons.js';
 import { $, on, langSheet, settingsSheet, sheet, doneButton, anySheetOpen, versionLabel } from './kit/ui.js';
 import { perfStrip } from './kit/perf.js';
-import { LANES } from './base.js';
+import { LANES, STEP } from './base.js';
 import { Fight, START } from './core.js';
 import { MODULES, MAX_LVL, TUNE, L } from './modules.js';
 import * as R from './run.js';
@@ -29,8 +29,6 @@ addIcons({
   jump: 'M7.41 18.41 12 13.83l4.59 4.58L18 17l-6-6-6 6zM7.41 11.41 12 6.83l4.59 4.58L18 10l-6-6-6 6z',
   wrench: 'M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z',
   up: 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z',
-  next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
-  bolt: 'M7 2v11h3v9l7-12h-4l4-8z',
 });
 const SET_KEY = 'warp.settings', SAVE_KEY = 'warp.save', RUN_KEY = 'warp.run';
 const settings = loadSettings(SET_KEY, { vol: 0.6, music: 0.4, haptic: true });
@@ -44,11 +42,10 @@ const query = new URLSearchParams(location.search);
 // ---------- the game ----------
 // home; map, reward, yard, over — the screens between the fights; fight; pause (only in a fight: its menu has no
 // "start over" — a run is a quarter of an hour, not to be lost by a slip of the finger)
-let mode = 'home', run = null, fight = null, time = 0, bot = null, botPlan = null, botAt = 0, shown = {};
-// The enemy's turn is shown for a moment after the rules have already made it: until `busy` the player waits, and
-// the hull and the shield on the screen (`seen`) follow the hits as they land.
-let busy = 0, seen = null, endAt = 0;
-const later = [];   // what is still to be shown: { at, fn }, in the game's own time (a pause holds it)
+let mode = 'home', run = null, fight = null, time = 0, acc = 0, bot = null, shown = {}, hint = 0, steered = false;
+// the lane the finger wants: the ship steps there a lane at a time, one lane every MOVE_T seconds
+let want = null, stepAt = 0;
+const MOVE_T = 0.07;
 const goodRun = (r) => r && r.v === 1 && r.slots && r.map && ['map', 'fight', 'reward', 'yard'].includes(r.phase) ? r : null;
 run = goodRun(load(RUN_KEY, 1, null));
 const saveRun = () => { if (run && !solo) save(RUN_KEY, run); };
@@ -96,88 +93,48 @@ function pips(el, hull, hullMax, cells = 0, max = 0) {
   el.innerHTML = h;
   el.setAttribute('aria-label', `${t('a11y.hull')} ${hull}/${hullMax}` + (max ? `, ${t('a11y.shield')} ${cells}/${max}` : ''));
 }
-const waiting = () => time < busy;
 function hud() {
-  const f = fight, e = f.engine, wait = waiting();
-  const hp = wait && seen ? seen : { hull: f.hull, cells: f.shield.cells };
-  pips($('pips'), hp.hull, f.hullMax, hp.cells, f.shield.max);
+  const f = fight, e = f.engine;
+  pips($('pips'), f.hull, f.hullMax, f.shield.cells, f.shield.max);
   if (f.scrap !== shown.scrap) { shown.scrap = f.scrap; $('scrapN').textContent = String(f.scrap); }
-  const p = Math.round(f.progress() * 100) / 100;
+  const p = Math.round(f.progress() * 200) / 200;
   if (p !== shown.p) { shown.p = p; $('barFill').style.width = p * 100 + '%'; }
-  if (f.energy !== shown.energy) {
-    shown.energy = f.energy;
-    $('energy').innerHTML = Array.from({ length: Math.max(3, f.energy) }, (_, i) => `<i class="${i < f.energy ? 'on' : ''}"></i>`).join('');
-    $('energy').setAttribute('aria-label', `${t('a11y.energy')} ${f.energy}`);
-  }
-  const aim = f.aim(), fire = !wait && f.canFire(), act = !wait && f.canAct(), end = !wait && !f.over;
-  const key = `${fire}|${aim ? aim.dmg : ''}|${aim && aim.blocked}|${act}|${e.cd}|${e.on}|${end}|${end && f.idle()}|${!wait && f.canLeave()}`;
-  if (key === shown.key) return;
-  shown.key = key;
-  $('btnFire').classList.toggle('off', !fire);
-  $('fireDmg').textContent = aim ? (aim.blocked ? '×' : String(aim.dmg)) : '';
-  $('btnAct').classList.toggle('off', !act);
-  $('btnAct').classList.toggle('on', e.on);
-  $('actCd').textContent = e.cd > 0 && !e.on ? String(e.cd) : '';
-  $('btnEnd').classList.toggle('off', !end);
-  $('btnEnd').classList.toggle('go', end && f.idle());
-  $('btnJump').hidden = wait || !f.canLeave();
+  const cd = e.act > 0 ? 1 : Math.round((e.cd / shown.cdMax) * 40) / 40;
+  if (cd !== shown.cd) { shown.cd = cd; $('btnAct').style.setProperty('--cd', String(cd)); $('btnAct').classList.toggle('ready', cd === 0); }
+  const can = f.canLeave();
+  if (can !== shown.jump) { shown.jump = can; $('btnJump').hidden = !can; }
 }
-// What the rules have just done is shown. After the ship's own action — at once. After the enemy's turn — in order:
-// its shots one after another (and the hits with them), then everything that moved; the player waits meanwhile.
-const AFTER = new Set(['step', 'pass', 'spawn', 'pick', 'miss', 'turn', 'wave', 'charged', 'open']);
-function show(evs, enemy) {
-  let at = 0, shots = 0, moved = false;
-  for (const e of evs) {
-    if (enemy) {
-      if (e.type === 'eshot') at = 0.12 + 0.16 * shots++;
-      else if (!moved && shots && AFTER.has(e.type)) { moved = true; at += 0.2; }
-    }
-    later.push({ at: time + at, fn: () => {
-      view.onEvent(e); sfx[e.type]?.(e);
-      if (!seen) return;
-      if (e.type === 'hull') seen.hull = e.left;
-      if (e.type === 'shield') seen.cells = e.left;
-    } });
-  }
-  if (!enemy) return;
-  view.freeze(shots ? 0.12 + 0.16 * shots : 0);
-  busy = time + at + (shots ? 0.35 : 0.25);
+// what the rules have just reported: drawn and heard
+function flush() {
+  for (const e of fight.events) { view.onEvent(e); sfx[e.type]?.(e); }
+  fight.events.length = 0;
 }
-function after() {
-  show(fight.events.splice(0), false);
-  if (fight.over) { busy = time + 0.9; return; }
-  if (!bot && fight.idle()) endAt = time + 0.35;   // nothing left to do: the turn ends by itself
+function steerStep() {
+  if (want == null || want === fight.lane || fight.t < stepAt) return;
+  fight.go(Math.sign(want - fight.lane));
+  stepAt = fight.t + MOVE_T;
 }
-function endTurn() {
-  if (mode !== 'fight' || waiting() || fight.over) return;
-  endAt = 0;
-  seen = { hull: fight.hull, cells: fight.shield.cells };
-  fight.endTurn();
-  show(fight.events.splice(0), true);
-  if (fight.over) busy += fight.lost ? 0.9 : 0.6;
-}
-function tick() {
-  for (let i = 0; i < later.length; i++) if (later[i].at <= time) { later[i].fn(); later.splice(i--, 1); }
+function update(dt) {
+  time += dt;
   if (mode !== 'fight') return;
+  acc = Math.min(acc + dt, 0.1);
+  while (acc >= STEP && fight && !fight.over) {
+    acc -= STEP;
+    if (bot) bot(fight); else steerStep();
+    flush();
+    fight.step();
+    flush();
+  }
   hud();
-  if (waiting()) return;
-  seen = null;
-  if (fight.over) { endFight(); return; }
-  if (endAt && time >= endAt) { endTurn(); return; }
-  if (!bot || time < botAt) return;
-  // the bot: its plan for the turn, an action at a time
-  if (!botPlan) botPlan = bot(fight).slice();
-  botAt = time + 0.22;
-  if (!botPlan.length) { botPlan = null; endTurn(); return; }
-  const x = botPlan.shift();
-  if (x === 'L') fight.leave(); else if (x === 'F') fight.fire(); else if (x === 'A') fight.act(); else fight.move(x);
-  after();
+  hint += ((progress.fights < 2 && !steered && !bot ? 1 : 0) - hint) * Math.min(1, dt * 4);
+  $('hint').style.opacity = String(hint);
+  if (fight.over) endFight();
 }
 loop((dt, now) => {
   const t0 = performance.now();
-  if (mode !== 'pause') { time += dt; tick(); }
+  if (mode !== 'pause') update(dt);
   const live = mode === 'fight' || mode === 'pause';
-  view.draw(c, live ? fight : null, mode === 'pause' ? 0 : dt, { time, look: mode === 'map' ? null : lookOf(), idleY: mode === 'home' ? 0.38 : 0.14, turn: mode === 'fight' && !waiting() && !fight.over });
+  view.draw(c, live ? fight : null, mode === 'pause' ? 0 : dt, { time, look: mode === 'map' ? null : lookOf(), idleY: mode === 'home' ? 0.38 : 0.14 });
   if (perf) perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION);
   const work = performance.now() - t0;
   if (perf) perf.frame(now, work);
@@ -185,32 +142,37 @@ loop((dt, now) => {
   loop.prev = now;
 });
 
-// ---------- input: a tap on a lane flies there, a tap on the ship's own lane fires; the buttons under the field;
-// on a keyboard — the arrows or A and D, the space bar or W fires, S is the maneuver, Enter ends the turn ----------
-const can = () => mode === 'fight' && !waiting() && !fight.over && !bot;
-function refuse(el) { sfx.no(); if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); } }
-function doMove(lane) { if (!can()) return; if (fight.move(lane)) after(); else refuse(); }
-function doFire() { if (!can()) return; if (fight.fire()) after(); else refuse($('btnFire')); }
-function doAct() { if (!can()) return; if (fight.act()) after(); else refuse($('btnAct')); }
-function doEnd() { if (can()) endTurn(); }
+// ---------- input: a finger puts the ship into the lane above it (a second finger is the maneuver); on a keyboard
+// the arrows or A and D step, the space bar is the maneuver ----------
+let drag = null;
+const playing = () => mode === 'fight' && !bot && !fight.over;
+function act() { if (playing() && fight.act()) { steered = true; flush(); } }
 document.addEventListener('pointerdown', (e) => {
-  if (!can() || e.target !== c.cv) return;
-  const lane = view.laneAt(e.clientX, e.clientY);
-  if (lane < 0) return;
-  if (lane === fight.lane) doFire(); else doMove(lane);
+  if (!playing() || e.target !== c.cv) return;
+  if (drag) { act(); return; }
+  drag = { id: e.pointerId };
+  want = view.laneAt(e.clientX);
+  steered = true;
 });
-for (const [id, fn] of [['btnAct', doAct], ['btnFire', doFire], ['btnEnd', doEnd]]) $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); fn(); });
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id || !playing()) return;
+  want = view.laneAt(e.clientX);
+});
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, (e) => { if (drag && e.pointerId === drag.id) drag = null; });
+$('btnAct').addEventListener('pointerdown', (e) => { e.preventDefault(); act(); });
 document.addEventListener('contextmenu', (e) => { if (mode === 'fight') e.preventDefault(); });
+function key(dir) {
+  if (!playing()) return;
+  want = null;
+  if (fight.go(dir)) { steered = true; flush(); }
+}
 document.addEventListener('keydown', (e) => {
   if (anySheetOpen()) return;
   if (mode === 'fight') {
     const k = e.code;
-    if (k === 'ArrowLeft' || k === 'KeyA') doMove(fight.lane - 1);
-    else if (k === 'ArrowRight' || k === 'KeyD') doMove(fight.lane + 1);
-    else if (/^Digit[1-5]$/.test(k)) doMove(Number(k[5]) - 1);
-    else if (k === 'Space' || k === 'ArrowUp' || k === 'KeyW') { e.preventDefault(); if (!e.repeat) doFire(); }
-    else if (k === 'ArrowDown' || k === 'KeyS') { if (!e.repeat) doAct(); }
-    else if (k === 'Enter' || k === 'KeyE') { e.preventDefault(); if (!e.repeat) doEnd(); }
+    if (k === 'ArrowLeft' || k === 'KeyA') key(-1);
+    else if (k === 'ArrowRight' || k === 'KeyD') key(1);
+    else if (k === 'Space' || k === 'ArrowUp' || k === 'KeyW' || k === 'ArrowDown' || k === 'KeyS') { e.preventDefault(); if (!e.repeat) act(); }
     else if (k === 'Escape' || k === 'KeyP') pause();
     return;
   }
@@ -275,12 +237,12 @@ const screens = ['home', 'map', 'reward', 'yard', 'pause', 'over'];
 function showScreen(id) {
   for (const s of screens) $(s).hidden = s !== id;
   const live = id === null || id === 'pause';
-  for (const el of ['hud', 'bar', 'acts']) $(el).hidden = !live;
+  for (const el of ['hud', 'bar']) $(el).hidden = !live;
   $('hint').hidden = !live || progress.fights >= 2 || !!bot;
   if (!live) $('goal').hidden = true;
 }
 function showHome() {
-  mode = 'home'; fight = null; later.length = 0; endAt = 0;   // (nothing of the fight left behind is shown or heard any more)
+  mode = 'home'; fight = null; drag = null;
   showScreen('home');
   $('winsN').textContent = String(progress.wins);
   $('bestN').textContent = String(progress.best);
@@ -369,11 +331,10 @@ function showMap() {
 
 function startFight(spec) {
   if (!spec) return;
-  mode = 'fight'; fight = new Fight(spec); fight.events.length = 0;
-  busy = time + 0.4; seen = null; endAt = 0; botPlan = null; botAt = time + 0.6; later.length = 0; shown = {};
+  mode = 'fight'; fight = new Fight(spec); acc = 0; drag = null; want = null; stepAt = 0; steered = false; shown = { cdMax: 1 };
   view.clear();
+  shown.cdMax = Math.max(0.1, L(TUNE[fight.engine.id].cd, fight.engine.lvl));
   $('actPic').src = modulePicture(fight.engine.id);
-  $('firePic').src = modulePicture(fight.weapon.id);
   $('bar').classList.toggle('boss', spec.type === 'boss' || spec.type === 'elite');
   $('bar').style.visibility = spec.type === 'salvage' ? 'hidden' : '';
   showScreen(null);
@@ -462,9 +423,9 @@ function showOver() {
 }
 function pause() {
   if (mode !== 'fight') return;
-  mode = 'pause'; showScreen('pause');
+  mode = 'pause'; drag = null; showScreen('pause');
 }
-function resume() { mode = 'fight'; showScreen(null); shown = {}; }
+function resume() { mode = 'fight'; acc = 0; showScreen(null); shown = { cdMax: shown.cdMax }; }
 // home: the run stays saved (the fight being fought starts again when one comes back)
 function goHome() { if (mode === 'over') run = null; showHome(); }
 on('btnPlay', play);
@@ -483,7 +444,7 @@ on('btnMapHome', goHome);
 on('btnYardHome', goHome);
 on('btnOverAgain', () => { run = null; play(); });
 on('btnOverHome', goHome);
-on('btnJump', () => { if (can() && fight.leave()) { sfx.jump(); after(); } });
+on('btnJump', () => { if (playing() && fight.leave()) sfx.jump(); });
 const langs = langSheet({ beforeReload: () => { saveProgress(); saveRun(); } });
 const sets = settingsSheet(settings, { save: saveSettings, preview: sfx.tap });
 on('btnLang', () => langs.open());
@@ -501,4 +462,4 @@ versionLabel($('home'), VERSION);
 document.title = t('app.name');
 showHome();
 // for the browser checks
-window.__warp = { get mode() { return mode; }, get run() { return run; }, get fight() { return fight; }, get waiting() { return waiting(); }, progress, R, save: saveRun, lanes: LANES, spot: (lane, row = 2) => view.spot(lane, row), cdOf: (e) => L(TUNE[e.id].cd, e.lvl) };
+window.__warp = { get mode() { return mode; }, get run() { return run; }, get fight() { return fight; }, progress, R, save: saveRun, lanes: LANES, spot: (lane, row = 2) => view.spot(lane, row) };

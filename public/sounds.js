@@ -1,15 +1,18 @@
 // The game's sounds, made of the kit's notes and noise (kit/audio.js), one for each thing the rules report (the
-// names are the events' types). What matters is loud: a hit on the ship; a step and a shot of one's own are short.
+// names are the events' types). The ship fires all the time, so its own shots are short, soft and thinned out; what
+// matters is loud: a hit on the ship, a lane lighting up.
 import { note, burst, knock, semi, vary, haptic } from './kit/audio.js';
 import { W } from './base.js';
 
 const pan = (x) => (x / W - 0.5) * 0.8;
-let hitAt = 0, pickN = 0, pickAt = 0;
+let hitAt = 0, pickN = 0, pickAt = 0, shotAt = 0, efAt = 0;
 const now = () => performance.now() / 1000;
 const quiet = (last, gap) => now() - last < gap;
 
 export const sfx = {
   shot(e) {
+    if (e.k !== 'missiles' && quiet(shotAt, 0.12)) return;
+    shotAt = now();
     if (e.k === 'blaster') note(880 * vary(0.03), { type: 'triangle', vol: 0.09, a: 0.003, dur: 0.07, to: 520, lp: 2600, pan: pan(e.x) });
     else if (e.k === 'beam') note(392, { type: 'sawtooth', vol: 0.06, a: 0.01, dur: 0.18, to: 587, lp: 1600, pan: pan(e.x) });
     else if (e.k === 'drone') note(1320 * vary(0.05), { type: 'triangle', vol: 0.04, dur: 0.05, to: 900, pan: pan(e.x) });
@@ -17,8 +20,11 @@ export const sfx = {
     else if (e.k === 'reflect') note(1320, { type: 'triangle', vol: 0.1, dur: 0.12, to: 1760 });
     else burst({ type: 'bandpass', f0: 900, f1: 300, q: 0.8, vol: 0.12, dur: 0.22, pan: pan(e.x) });
   },
-  eshot(e) { note(300 * vary(0.05), { type: 'square', vol: 0.05, dur: 0.09, to: 180, lp: 1400, pan: pan(e.x) }); },
-  move() { note(520, { type: 'triangle', vol: 0.06, a: 0.004, dur: 0.07, to: 700, lp: 2200 }); },
+  eshot(e) { if (quiet(efAt, 0.08)) return; efAt = now(); note(300 * vary(0.05), { type: 'square', vol: 0.04, dur: 0.08, to: 180, lp: 1400, pan: pan(e.x) }); },
+  warn(e) { note(740, { type: 'square', vol: 0.06, dur: 0.09, lp: 2200, pan: pan(e.x) }); note(740, { type: 'square', vol: 0.06, dur: 0.09, delay: 0.16, lp: 2200, pan: pan(e.x) }); },
+  laser(e) { burst({ type: 'bandpass', f0: 2600, f1: 900, q: 2, vol: 0.18, dur: 0.28, pan: pan(e.x) }); },
+  actEnd(e) { if (e.k === 'chrono') note(150, { type: 'sine', vol: 0.12, a: 0.02, dur: 0.3, to: 440, lp: 1500 }); },
+  move() { note(520, { type: 'triangle', vol: 0.045, a: 0.004, dur: 0.05, to: 700, lp: 2200 }); },
   pd(e) { note(1800 * vary(0.05), { type: 'sine', vol: 0.08, dur: 0.06, pan: pan(e.x) }); },
   nova() { burst({ type: 'lowpass', f0: 1200, f1: 100, vol: 0.3, dur: 0.5 }); },
   miss() { note(200, { type: 'sine', vol: 0.04, dur: 0.08, to: 140 }); },

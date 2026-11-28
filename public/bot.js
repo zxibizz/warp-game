@@ -1,85 +1,74 @@
-// A player for the tests, the balance runs and ?bot. Before its turn it tries every plan of the kind "fire a times,
-// step to a lane, fire b times" (with the maneuver at the start, before the step or not at all) on a copy of the
-// fight, lets the enemy answer, and takes the plan that leaves things best. An ace judges exactly; the weaker ones
-// misjudge by more and more (`noise`), which is how a person who does not count every lane plays.
-import { LANES } from './base.js';
+// A pilot for the tests, the balance runs and ?bot. For every lane it counts what will arrive there and when (shots
+// flying down, lines of fire being lit, things falling), and steps towards the lane it can stand in — one that also
+// has something to shoot at or scrap coming down. Three skills: an ace sees a shot at once and steps ten times a
+// second; a novice notices it 0.4 s late, steps four times a second and looks less far ahead.
+import { LANES, STEP } from './base.js';
 import { ENEMIES } from './enemies.js';
 
-export const SKILLS = { ace: { noise: 0 }, mid: { noise: 12 }, novice: { noise: 30 } };
+export const SKILLS = {
+  ace: { react: 0.05, move: 0.1, look: 1.5 },
+  mid: { react: 0.22, move: 0.17, look: 1.2 },
+  novice: { react: 0.4, move: 0.25, look: 0.9 },
+};
 
-// how good a fight looks after the enemy's turn
-function score(f, greed) {
-  if (f.lost) return -1000;
-  let s = f.hull * 12 + f.shield.cells * 4 + f.scrapF * 0.35;
-  if (f.won) return s + 500;
-  // an enemy alive is damage to come: one shot down is worth a cell of the shield
+// when things arrive in each lane: lists of [from, to] seconds from now
+function arrivals(f, S) {
+  const at = [[], [], [], [], []];
+  for (const b of f.eb) if (!b.dead && f.t - b.born >= S.react) { const t = (b.y - 0.4) / (b.v * f.slow); at[b.lane].push([t - 0.03, t + 0.8 / (b.v * f.slow)]); }
   for (const e of f.enemies) {
-    const E = ENEMIES[e.kind];
-    s -= E.neutral ? (E.loot ? 0.2 : 0.05) * e.hp : 1.2 * e.hp + (E.hazard ? 1 : 5);
+    if (e.dead || e.gone) continue;
+    if (e.fall) { const t = (e.y - 0.45) / (e.fall * f.slow); at[e.lane].push([t - 0.03, t + 1.15 / (e.fall * f.slow)]); }
+    else if (e.kind === 'kamikaze' && e.st === 1) { const t = e.w / (f.pace * f.slow) + (e.y - 0.45) / (9 * f.slow); at[e.lane].push([t - 0.1, t + 0.3 / f.slow]); }
   }
-  // what already hangs over the lane the ship ends in
-  for (const t of f.threats()) if (t.lane === f.lane) s -= (t.pierce || t.body ? 9 : 4) * t.dmg;
-  // a place to fire from next turn
-  const tg = f.first(f.lane);
-  if (tg && !tg.armor && !ENEMIES[tg.kind].neutral) s += 3;
-  if (f.canLeave() && (f.turn > greed || f.hull <= 2)) s -= 50;   // (time to go)
-  return s;
+  for (const b of f.beams) if (b.warn0 - b.warn >= S.react || b.warn <= 0) at[b.lane].push([Math.max(0, b.warn) / f.slow - 0.03, (Math.max(0, b.warn) + b.fire) / f.slow + 0.03]);
+  return at;
 }
-// the plans of a turn: lists of actions — 'F' fire, 'A' the maneuver, a number — a step to that lane
-function plans(f) {
-  const out = [];
-  for (const act of [0, 1, 2]) for (let lane = 0; lane < LANES; lane++) for (let a = 0; a <= 5; a++) for (let b = 0; b <= 5 - a; b++) {
-    if (lane === f.lane && b > 0) continue;
-    const p = [];
-    if (act === 1) p.push('A');
-    for (let i = 0; i < a; i++) p.push('F');
-    if (act === 2) p.push('A');
-    if (lane !== f.lane) p.push(lane);
-    for (let i = 0; i < b; i++) p.push('F');
-    out.push(p);
-  }
-  return out;
-}
-function run(f, plan) {
-  for (const x of plan) {
-    const ok = x === 'F' ? f.fire() : x === 'A' ? f.act() : f.move(x);
-    if (!ok) return false;
-    if (f.over) return true;
-  }
-  return true;
-}
-export function makeBot(skill = 'ace', { greed = 6 } = {}) {
+// how many of a lane's arrivals fall into the time the ship is there
+const hitsIn = (list, from, to) => { let n = 0; for (const [a, b] of list) if (a < to && b > from) n++; return n; };
+
+export function makeBot(skill = 'ace', { greed = 30 } = {}) {
   const S = SKILLS[skill] ?? SKILLS.ace;
-  let seed = 12345;
-  const noise = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296 - 0.5; };
-  // the plan for this turn
-  return function choose(f) {
-    let best = [], bs = -1e9;
-    if (f.canLeave() && (f.turn > greed || f.hull <= 2)) return ['L'];
-    for (const p of plans(f)) {
-      const c = f.clone();
-      if (!run(c, p)) continue;
-      if (!c.over) c.endTurn();
-      const s = score(c, greed) + noise() * S.noise;
-      if (s > bs) { bs = s; best = p; }
+  let moveAt = 0, thinkAt = 0, goal = 2, last = null;
+  return function bot(f) {
+    if (f !== last) { last = f; moveAt = thinkAt = 0; goal = f.lane; }   // (a new fight starts its clock at 0)
+    if (f.lost || f.winning) return;
+    if (f.t >= thinkAt) {
+      thinkAt = f.t + 0.05;
+      const at = arrivals(f, S);
+      let best = f.lane, bs = 1e9, here = 0;
+      for (let lane = 0; lane < LANES; lane++) {
+        // the way there: each lane on the way for one step's time, the last one until the end of the look ahead
+        const d = Math.abs(lane - f.lane), dir = Math.sign(lane - f.lane);
+        // (in the lane it ends in only what comes at once counts as a hit: from what comes later it can still step
+        // away — but a lane with less coming is the better one)
+        // The first step is made at once, each next one a step's time later.
+        let cost = 0;
+        const from = Math.max(0, d - 1) * S.move, stay = from + S.move + S.react + 0.12;
+        for (let k = 1; k < d; k++) cost += 10 * hitsIn(at[f.lane + dir * k], (k - 1) * S.move - 0.02, k * S.move + 0.05);
+        cost += 10 * hitsIn(at[lane], from - 0.02, stay) + 0.8 * hitsIn(at[lane], stay, S.look);
+        if (lane === f.lane) here = cost;
+        cost += 0.4 * d;
+        const e = f.first(lane);
+        if (e && !e.armor && !e.guard && f.weapon.id !== 'missiles') cost -= ENEMIES[e.kind].neutral ? (e.ore || ENEMIES[e.kind].loot ? 1 : 0.2) : 2.5;
+        for (const p of f.drops) if (p.lane === lane && p.y / 2.2 > d * S.move) cost -= 1.5;
+        if (cost < bs) { bs = cost; best = lane; }
+      }
+      goal = best;
+      // the maneuver: when a hit is coming whatever it does
+      if (bs >= 10 && here >= 10 && f.engine.cd <= 0 && f.engine.act <= 0) {
+        let soon = 9;
+        for (const x of at[f.lane]) soon = Math.min(soon, x[0]);
+        if (soon < 0.3) f.act();
+      }
+      if (f.canLeave() && (f.t > greed || f.hull <= 2)) f.leave();
     }
-    return best;
+    if (goal !== f.lane && f.t >= moveAt) { f.go(Math.sign(goal - f.lane)); moveAt = f.t + S.move; }
   };
-}
-export function apply(f, plan) {
-  for (const x of plan) {
-    if (x === 'L') f.leave(); else if (x === 'F') f.fire(); else if (x === 'A') f.act(); else f.move(x);
-    if (f.over) return;
-  }
 }
 // a whole fight played by the bot
 export function playFight(Fight, spec, skill = 'ace', opts) {
   const f = new Fight(spec), bot = makeBot(skill, opts);
-  for (let guard = 0; !f.over && guard < 80; guard++) {
-    apply(f, bot(f));
-    if (!f.over) f.endTurn();
-    f.events.length = 0;
-  }
+  for (let guard = 0; !f.over && guard < 400 / STEP; guard++) { bot(f); f.step(); }
   return f;
 }
 

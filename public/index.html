@@ -34,7 +34,6 @@
   }
   .nut { width: 20px; height: 20px; }
   /* the fight: hull and shield cells, the bar of the fight, the goal, the maneuver button */
-  .hud #scrapPill { margin-left: auto; }
   .pips { display: flex; gap: 3px; align-items: center; height: 40px; padding: 0 10px; border-radius: 20px; background: rgba(8, 12, 30, .55); }
   .pips i { width: 9px; height: 18px; border-radius: 3px; background: rgba(255, 255, 255, .18); }
   .pips i.h { background: #f3f6ff; }
@@ -46,26 +45,14 @@
   #goal { position: absolute; left: 0; right: 0; top: calc(var(--top) + 84px); text-align: center; font-weight: 800; font-size: 17px; padding: 0 20px;
     text-shadow: 0 2px 6px rgba(0, 0, 0, .7); pointer-events: none; animation: goal 3.4s both; }
   @keyframes goal { 0% { opacity: 0; translate: 0 -8px; } 10%, 80% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
-  #acts { position: absolute; left: calc(var(--left) + 12px); right: calc(var(--right) + 12px); bottom: calc(var(--bottom) + 14px);
-    display: flex; align-items: center; justify-content: flex-end; gap: 9px; pointer-events: none; }
-  #acts > * { pointer-events: auto; }
-  .energy { display: flex; gap: 4px; margin-right: auto; padding: 0 10px; height: 40px; align-items: center; border-radius: 20px; background: rgba(8, 12, 30, .55); }
-  .energy i { width: 12px; height: 22px; background: rgba(255, 255, 255, .2); clip-path: polygon(45% 0, 100% 0, 62% 42%, 100% 42%, 30% 100%, 44% 56%, 0 56%); }
-  .energy i.on { background: var(--gold); }
-  .fab { position: relative; flex: none; width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
-    background: rgba(8, 12, 30, .6); box-shadow: 0 0 0 2px rgba(255, 255, 255, .55); touch-action: none; font-size: 34px; color: #fff; }
-  .fab:active { transform: scale(.94); }
-  .fab img { width: 44px; height: 44px; }
-  .fab b { position: absolute; right: -4px; top: -6px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 11px; background: #fff; color: var(--ink);
-    font-size: 14px; line-height: 22px; text-align: center; }
-  .fab b:empty { display: none; }
-  .fab.off { box-shadow: 0 0 0 2px rgba(255, 255, 255, .2); }
-  .fab.off img, .fab.off svg { opacity: .35; }
-  #btnAct.on { box-shadow: 0 0 0 3px #7fe3ff, 0 0 18px rgba(127, 227, 255, .7); }
-  #btnAct b { background: var(--hot); color: #fff; }
-  #btnEnd { width: 66px; height: 66px; background: var(--glass); color: var(--ink); box-shadow: 0 3px 0 rgba(0, 0, 0, .35); }
-  #btnEnd.go { background: var(--cta); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); animation: pulse 1.2s ease-in-out infinite; }
-  #btnJump { background: var(--gold); color: var(--cta-ink); box-shadow: 0 4px 0 var(--cta-edge); }
+  /* the maneuver: a round button by the pause, its picture dimmed while it recharges (a dark sector sweeps it) */
+  .hud .act { position: relative; margin-left: auto; overflow: hidden; --cd: 0; }
+  .hud .act img { width: 34px; height: 34px; opacity: calc(1 - var(--cd) * .6); }
+  .hud .act::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(rgba(8, 12, 30, .55) calc(var(--cd) * 360deg), transparent 0); }
+  .hud .act.ready { box-shadow: 0 0 0 3px #7fe3ff, 0 0 14px rgba(127, 227, 255, .6); }
+  .hud #btnJump { background: var(--gold); color: var(--cta-ink); }
+  .hud #scrapPill { margin-left: 0; }
   #hint { position: absolute; left: 0; right: 0; top: calc(var(--top) + 112px); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 16px;
     font-size: 14px; font-weight: 700; text-align: center; text-shadow: 0 1px 4px #000; pointer-events: none; opacity: .9; }
   /* between the fights: the ship's row, the map */
@@ -130,18 +117,13 @@
 <div class="hud" id="hud" hidden>
   <button class="ib solid" id="btnPause" data-t-aria="kit.pause"><svg><use href="#i-pause"/></svg></button>
   <span class="pips" id="pips" role="img"></span>
+  <button class="ib solid act" id="btnAct" data-t-aria="a11y.act" data-tap><img id="actPic" alt=""></button>
+  <button class="ib solid" id="btnJump" data-t-aria="a11y.jump" hidden><svg><use href="#i-jump"/></svg></button>
   <span class="pill num" id="scrapPill" data-t-aria="a11y.scrap"><img class="nut" id="nutHud" alt=""><span id="scrapN">0</span></span>
 </div>
 <div id="bar" hidden><i id="barFill"></i></div>
 <div id="goal" hidden></div>
 <div id="hint" hidden></div>
-<div id="acts" hidden>
-  <span class="energy" id="energy" role="img"></span>
-  <button class="fab" id="btnJump" data-t-aria="a11y.jump" hidden><svg><use href="#i-jump"/></svg></button>
-  <button class="fab" id="btnAct" data-t-aria="a11y.act" data-tap><img id="actPic" alt=""><b id="actCd"></b></button>
-  <button class="fab" id="btnFire" data-t-aria="a11y.fire" data-tap><img id="firePic" alt=""><b id="fireDmg"></b></button>
-  <button class="fab" id="btnEnd" data-t-aria="a11y.end" data-tap><svg><use href="#i-next"/></svg></button>
-</div>
 
 <main id="home" class="screen" hidden>
   <div class="bar">
