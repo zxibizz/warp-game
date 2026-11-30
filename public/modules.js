@@ -1,39 +1,36 @@
-// The ship's modules. A module changes what the ship does, never just a number: a weapon is a way to get through a
-// shield, a shield a way to take a volley, an engine a way to be missed, an auxiliary something that works by itself
-// or a button. The level belongs to the slot, not to the module (run.js): a module put into a level 2 slot works at
-// level 2. A shield's and an engine's level is also how much power their room can take.
-export const SLOTS = ['weapon', 'shield', 'engine', 'aux'];
+// The ship's modules. A module changes what a dash does (the thrusters alone are mostly numbers: charges and how
+// fast they come back): a weapon is something that happens when the ship rams, bounces or stops; the engine is how
+// the ship dashes; the shield is how it takes a hit; an auxiliary works by itself. The level belongs to the slot, not to the module (run.js): a module put into a level 2
+// slot works at level 2.
+export const SLOTS = ['weapon', 'engine', 'shield', 'aux'];
 export const MAX_LVL = 3;
 export const MODULES = {
-  laser: { slot: 'weapon' }, ion: { slot: 'weapon' }, missile: { slot: 'weapon' }, beam: { slot: 'weapon' }, flak: { slot: 'weapon' },
-  barrier: { slot: 'shield' }, mirror: { slot: 'shield' }, bastion: { slot: 'shield' },
-  thrusters: { slot: 'engine' }, afterburner: { slot: 'engine' }, warpcore: { slot: 'engine' },
-  repair: { slot: 'aux' }, drone: { slot: 'aux' }, defense: { slot: 'aux' }, cloak: { slot: 'aux', button: true }, hack: { slot: 'aux', aim: true },
+  spikes: { slot: 'weapon' }, arc: { slot: 'weapon' }, blast: { slot: 'weapon' }, shrapnel: { slot: 'weapon' }, well: { slot: 'weapon' },
+  thrusters: { slot: 'engine' }, spring: { slot: 'engine' }, comet: { slot: 'engine' },
+  barrier: { slot: 'shield' }, reflector: { slot: 'shield' }, phase: { slot: 'shield' },
+  drones: { slot: 'aux' }, mines: { slot: 'aux' }, capacitor: { slot: 'aux' }, scope: { slot: 'aux' }, homing: { slot: 'aux' }, repair: { slot: 'aux' },
 };
 export const MODULE_IDS = Object.keys(MODULES);
 export const idsOf = (slot) => MODULE_IDS.filter((id) => MODULES[id].slot === slot);
-export const WEAPONS = idsOf('weapon');
 
-// The numbers, by level (index 0 — level 1). cost — the power a weapon takes; cd — seconds to charge; shots — how
-// many fly in one volley; a shot of a laser or a flak takes one shield layer or, through none, deals `dmg`.
+// The numbers, by level (index 0 — level 1).
 export const TUNE = {
-  laser: { cost: 1, cd: [9, 8, 7], shots: [2, 3, 3], dmg: 1, gap: 0.18 },
-  ion: { cost: 1, cd: [8, 7, 6], shots: 1, ion: [1.5, 2, 3] },                 // takes a layer and stops the shield's recharge; through none, the room stops
-  missile: { cost: 1, cd: [11, 10, 9], shots: 1, dmg: [2, 3, 3], ammo: 1 },  // flies through shields; costs a missile
-  beam: { cost: 2, cd: [12, 11, 10], power: [2, 3, 4] },                     // never misses; each shield layer takes 1 of its power, none is taken down
-  flak: { cost: 2, cd: [13, 12, 11], shots: [3, 4, 5], dmg: 1, gap: 0.12 },  // a spray: every piece hits a room of its own
-  barrier: { cap: [2, 3, 4], recharge: [0.9, 0.8, 0.7] },                      // a layer for every power cell; layers come back one by one
-  mirror: { cap: [2, 3, 4], recharge: [1.6, 1.4, 1.2], back: 1 },              // slower; a shot it takes flies back at the enemy's weapons
-  bastion: { cap: [2, 3, 4], recharge: [2.6, 2.3, 2], extra: 1 },          // a layer more than its power; slow to come back
-  thrusters: { cap: [1, 2, 3], dodge: 0.1 },                                 // a miss chance for every power cell
-  afterburner: { cap: [1, 2, 3], dodge: 0.05, boost: 0.6, t: 3, cd: [20, 17, 14] },   // a button: for t seconds most shots miss
-  warpcore: { cap: [1, 2, 3], dodge: 0.05, jump: 2.2 },                      // the jump drive charges this much faster
-  repair: { every: [3.5, 2.8, 2], hull: [1, 2, 3] },                       // rooms are mended faster; after a won fight the hull too
-  drone: { every: [7, 5.5, 4], dmg: 1 },                                     // a laser shot at a room of the enemy now and then
-  defense: { every: [9, 7, 5] },                                             // shoots down a shot flying at the ship (a missile first)
-  cloak: { t: [3, 4, 5], cd: [24, 21, 18] },                                 // a button: nothing hits the ship (its weapons keep charging)
-  hack: { t: [4, 5, 6], cd: [18, 16, 14] },                                  // aimed like a weapon: the room it is aimed at stops, through shields
+  spikes: { dmg: [0, 1, 2] },                                  // the ship goes through everything it rams; more ram damage
+  arc: { n: [1, 2, 3], dmg: 1, range: 3.2 },                   // a ram hit jumps to the n nearest other enemies
+  blast: { r: [1.2, 1.5, 1.8], dmg: [1, 2, 2] },               // a bounce off an edge or a rock explodes
+  shrapnel: { n: [4, 6, 8], dmg: 1, speed: 7, life: 0.6 },     // where a dash ends, shards fly out
+  well: { every: [3, 3, 2], t: [3, 4, 5], r: 2.2, pull: 2.6 },  // every n-th bounce leaves a gravity well
+  thrusters: { charges: [2, 3, 3], recharge: [2, 1.7, 1.4] },
+  spring: { refund: [1.5, 2, 2.5], cap: [3, 5, 7] },          // a bounce gives back this much of the dash (cap: in all, a dash)
+  comet: { speed: 1.35, t: [1.5, 2, 2.5], dmg: 1, tick: 0.5 },  // a faster dash; its trail burns
+  barrier: { layers: [1, 1, 2], recharge: [7, 6, 5] },         // a layer takes a hit and comes back
+  reflector: { after: [0.4, 0.7, 1], dmg: 2 },                 // shots touched in a dash (and a moment after) fly back
+  phase: { inv: [2, 2.5, 3] },                                 // a hit: long untouchable, a charge back
+  drones: { n: [1, 2, 3], dmg: 1, lag: 0.14, every: 0.4 },     // they fly the ship's path behind it and ram what they touch
+  mines: { n: [2, 3, 4], dmg: 2, r: 1.2, max: 8 },             // a dash drops mines along its way
+  capacitor: { refund: [0.25, 0.35, 0.5] },                    // a kill gives back part of a charge
+  scope: { extra: [1, 2, 3] },                                 // the aim line shows this many bounces more
+  homing: { k: [0.05, 0.08, 0.12], range: 5, cone: 0.5 },      // the dash bends towards the nearest enemy ahead
+  repair: { hull: [1, 1, 2] },                                 // after a won fight
 };
 export const L = (v, lvl) => (Array.isArray(v) ? v[Math.min(v.length, lvl) - 1] : v);
-// the power a slot's module lets its room take
-export const capOf = (m) => (m ? L(TUNE[m.id].cap, m.lvl) : 0);

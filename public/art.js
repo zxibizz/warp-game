@@ -25,33 +25,28 @@ const fill = (ctx, c) => { ctx.fillStyle = c; ctx.fill(); };
 const disc = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); };
 
 const GLYPH = {
-  laser(c) { for (const x of [36, 64]) { c.beginPath(); c.roundRect(x - 7, 18, 14, 50, 7); fill(c, '#fff'); ink(c, 5); } line(c, [[28, 82], [72, 82]]); ink(c, 9); },
-  ion(c) { disc(c, 50, 50, 26); fill(c, '#9fe0ff'); ink(c, 6); for (let i = 0; i < 3; i++) { c.beginPath(); c.ellipse(50, 50, 36, 12, (i * Math.PI) / 3, 0, TAU); c.strokeStyle = INK; c.lineWidth = 4; c.stroke(); } },
-  missile(c) { line(c, [[50, 12], [64, 32], [64, 66], [74, 84], [26, 84], [36, 66], [36, 32]], true); fill(c, '#fff'); ink(c, 5); disc(c, 50, 44, 6); fill(c, INK); },
-  beam(c) { c.beginPath(); c.roundRect(42, 12, 16, 60, 8); fill(c, '#ffe9a8'); ink(c, 5); disc(c, 50, 80, 12); fill(c, '#fff'); ink(c, 5); },
-  flak(c) { for (const [x, y, r] of [[30, 34, 10], [62, 24, 8], [70, 56, 11], [40, 66, 9], [50, 44, 7]]) { disc(c, x, y, r); fill(c, '#fff'); ink(c, 5); } },
-  barrier(c) { c.beginPath(); c.arc(50, 70, 38, Math.PI * 1.1, Math.PI * 1.9); c.strokeStyle = INK; c.lineWidth = 16; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 8; c.stroke(); c.beginPath(); c.arc(50, 70, 22, Math.PI * 1.1, Math.PI * 1.9); c.strokeStyle = INK; c.lineWidth = 14; c.stroke(); c.strokeStyle = '#bff3e6'; c.lineWidth = 6; c.stroke(); },
-  mirror(c) { line(c, [[20, 30], [80, 30]]); ink(c, 12); line(c, [[20, 30], [80, 30]]); c.strokeStyle = '#fff'; c.lineWidth = 5; c.stroke(); line(c, [[30, 84], [50, 40], [70, 84]]); ink(c, 7); line(c, [[58, 82], [71, 86], [74, 72]]); ink(c, 6); },
-  bastion(c) { line(c, [[50, 12], [82, 24], [78, 58], [50, 88], [22, 58], [18, 24]], true); fill(c, '#fff'); ink(c, 6); line(c, [[50, 28], [68, 35], [65, 56], [50, 72], [35, 56], [32, 35]], true); fill(c, '#2fc7a4'); },
+  // weapons: what happens on a ram, a bounce, the end of a dash
+  spikes(c) { line(c, [[50, 14], [62, 40], [86, 50], [62, 60], [50, 86], [38, 60], [14, 50], [38, 40]], true); fill(c, '#fff'); ink(c, 6); disc(c, 50, 50, 9); fill(c, '#ff7a59'); },
+  arc(c) { line(c, [[56, 12], [30, 54], [50, 54], [40, 88], [72, 42], [52, 42]], true); fill(c, '#bfeaff'); ink(c, 6); },
+  blast(c) { c.beginPath(); for (let i = 0; i < 16; i++) { const a = (i * TAU) / 16, r = i % 2 ? 22 : 38; c[i ? 'lineTo' : 'moveTo'](50 + Math.cos(a) * r, 50 + Math.sin(a) * r); } c.closePath(); fill(c, '#ffe08a'); ink(c, 6); disc(c, 50, 50, 10); fill(c, '#fff'); },
+  shrapnel(c) { for (const [x, y, r] of [[30, 30, 8], [70, 30, 8], [30, 70, 8], [70, 70, 8], [50, 50, 12]]) { disc(c, x, y, r); fill(c, '#fff'); ink(c, 5); } },
+  well(c) { disc(c, 50, 50, 36); fill(c, '#7a5ad8'); ink(c, 6); c.beginPath(); for (let t = 0; t < 1; t += 0.03) { const r = 30 * (1 - t), a = t * 10; c.lineTo(50 + Math.cos(a) * r, 50 + Math.sin(a) * r); } c.strokeStyle = '#e0d0ff'; c.lineWidth = 5; c.stroke(); disc(c, 50, 50, 6); fill(c, INK); },
+  // engine: how the ship dashes
   thrusters(c) { for (const y of [54, 26]) { line(c, [[26, y + 20], [50, y], [74, y + 20]]); c.strokeStyle = INK; c.lineWidth = 15; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 7; c.stroke(); } },
-  afterburner(c) { line(c, [[50, 10], [70, 50], [58, 50], [66, 90], [32, 44], [46, 44], [38, 10]], true); fill(c, '#ffcf4a'); ink(c, 6); },
-  warpcore(c) { disc(c, 50, 50, 30); fill(c, '#fff'); ink(c, 6); disc(c, 50, 50, 16); fill(c, '#c9a0ff'); ink(c, 4); disc(c, 50, 50, 5); fill(c, INK); },
+  spring(c) { line(c, [[20, 80], [80, 70], [20, 60], [80, 50], [20, 40], [80, 30], [20, 20]]); c.strokeStyle = INK; c.lineWidth = 13; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 6; c.stroke(); },
+  comet(c) { for (const [x0, y0, x1, y1] of [[16, 84, 50, 46], [28, 90, 56, 56], [10, 72, 44, 40]]) { line(c, [[x0, y0], [x1, y1]]); c.strokeStyle = '#ffcf4a'; c.lineWidth = 7; c.stroke(); } disc(c, 62, 38, 20); fill(c, '#fff'); ink(c, 6); },
+  // shield: how the ship takes a hit
+  barrier(c) { c.beginPath(); c.arc(50, 70, 38, Math.PI * 1.1, Math.PI * 1.9); c.strokeStyle = INK; c.lineWidth = 16; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 8; c.stroke(); c.beginPath(); c.arc(50, 70, 22, Math.PI * 1.1, Math.PI * 1.9); c.strokeStyle = INK; c.lineWidth = 14; c.stroke(); c.strokeStyle = '#bff3e6'; c.lineWidth = 6; c.stroke(); },
+  reflector(c) { line(c, [[20, 30], [80, 30]]); ink(c, 12); line(c, [[20, 30], [80, 30]]); c.strokeStyle = '#fff'; c.lineWidth = 5; c.stroke(); line(c, [[30, 84], [50, 40], [70, 84]]); ink(c, 7); line(c, [[58, 82], [71, 86], [74, 72]]); ink(c, 6); },
+  phase(c) { c.beginPath(); c.ellipse(50, 52, 36, 22, 0, 0, TAU); fill(c, 'rgba(255,255,255,.35)'); c.setLineDash([10, 8]); ink(c, 6); c.setLineDash([]); line(c, [[50, 30], [50, 74]]); ink(c, 6); line(c, [[38, 42], [50, 30], [62, 42]]); ink(c, 6); },
+  // auxiliaries: they work by themselves
+  drones(c) { for (const [x, y, r] of [[30, 70, 11], [50, 50, 13], [70, 30, 11]]) { disc(c, x, y, r); fill(c, '#c8f59a'); ink(c, 5); disc(c, x, y, 4); fill(c, INK); } },
+  mines(c) { for (const [x, y] of [[32, 66], [66, 34]]) { for (let i = 0; i < 6; i++) { const a = (i * TAU) / 6; line(c, [[x + Math.cos(a) * 12, y + Math.sin(a) * 12], [x + Math.cos(a) * 20, y + Math.sin(a) * 20]]); ink(c, 5); } disc(c, x, y, 12); fill(c, '#fff'); ink(c, 5); disc(c, x, y, 4); fill(c, '#3d8be0'); } },
+  capacitor(c) { c.beginPath(); c.roundRect(28, 16, 44, 70, 10); fill(c, '#fff'); ink(c, 6); c.beginPath(); c.roundRect(40, 8, 20, 10, 3); fill(c, '#fff'); ink(c, 5); line(c, [[54, 26], [40, 52], [52, 52], [46, 76], [62, 46], [50, 46]], true); fill(c, '#ffcf4a'); ink(c, 4); },
+  scope(c) { disc(c, 50, 50, 30); fill(c, '#fff'); ink(c, 6); disc(c, 50, 50, 12); ink(c, 5); for (const [a, b] of [[[50, 8], [50, 30]], [[50, 70], [50, 92]], [[8, 50], [30, 50]], [[70, 50], [92, 50]]]) { line(c, [a, b]); ink(c, 6); } },
+  homing(c) { line(c, [[16, 84], [30, 56], [56, 40], [78, 34]]); c.strokeStyle = INK; c.lineWidth = 12; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 5; c.stroke(); line(c, [[68, 22], [86, 32], [72, 46]], true); fill(c, '#fff'); ink(c, 5); disc(c, 80, 72, 10); fill(c, '#ff7a59'); ink(c, 5); },
   repair(c) { c.beginPath(); c.arc(34, 34, 20, Math.PI * 0.35, Math.PI * 1.65); c.lineTo(34, 34); c.closePath(); fill(c, '#fff'); ink(c, 6); line(c, [[40, 40], [78, 78]]); ink(c, 20); line(c, [[40, 40], [78, 78]]); c.strokeStyle = '#fff'; c.lineWidth = 9; c.stroke(); },
-  drone(c) { line(c, [[50, 18], [74, 70], [50, 58], [26, 70]], true); fill(c, '#fff'); ink(c, 6); disc(c, 50, 44, 6); fill(c, '#ff7a59'); },
-  defense(c) { disc(c, 50, 50, 28); ink(c, 7); for (const [a, b] of [[[50, 12], [50, 32]], [[50, 68], [50, 88]], [[12, 50], [32, 50]], [[68, 50], [88, 50]]]) { line(c, [a, b]); ink(c, 7); } disc(c, 50, 50, 9); fill(c, '#fff'); ink(c, 4); },
-  cloak(c) { c.beginPath(); c.ellipse(50, 52, 36, 22, 0, 0, TAU); fill(c, 'rgba(255,255,255,.35)'); c.setLineDash([10, 8]); ink(c, 6); c.setLineDash([]); disc(c, 50, 52, 10); fill(c, '#fff'); ink(c, 5); },
-  hack(c) { c.beginPath(); c.roundRect(20, 24, 60, 46, 8); fill(c, '#fff'); ink(c, 6); line(c, [[32, 40], [42, 48], [32, 56]]); ink(c, 5); line(c, [[48, 58], [64, 58]]); ink(c, 5); line(c, [[40, 84], [60, 84]]); ink(c, 8); },
 };
-// the four rooms of a ship: a sign each (on the ships, on the weapons' cards, by the power buttons)
-export const ROOM_GLYPH = {
-  shield(c, col = '#fff') { c.beginPath(); c.arc(50, 74, 40, Math.PI * 1.12, Math.PI * 1.88); c.strokeStyle = col; c.lineWidth = 14; c.stroke(); c.beginPath(); c.arc(50, 74, 18, Math.PI * 1.12, Math.PI * 1.88); c.lineWidth = 12; c.stroke(); },
-  weapons(c, col = '#fff') { c.fillStyle = col; c.beginPath(); c.roundRect(40, 12, 20, 56, 6); c.fill(); c.beginPath(); c.roundRect(22, 62, 56, 22, 8); c.fill(); },
-  engine(c, col = '#fff') { c.fillStyle = col; c.beginPath(); c.moveTo(50, 10); c.lineTo(80, 64); c.lineTo(50, 50); c.lineTo(20, 64); c.closePath(); c.fill(); c.beginPath(); c.moveTo(36, 72); c.lineTo(64, 72); c.lineTo(50, 92); c.closePath(); c.fill(); },
-  reactor(c, col = '#fff') { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 7; for (let i = 0; i < 3; i++) { c.beginPath(); c.ellipse(50, 50, 38, 13, (i * Math.PI) / 3, 0, TAU); c.stroke(); } c.beginPath(); c.arc(50, 50, 9, 0, TAU); c.fill(); },
-};
-export function roomPicture(room, size = 64, col = '#fff') {
-  return pic('r:' + room + col, size, (c) => ROOM_GLYPH[room](c, col));
-}
 // a rounded tile in the slot's colour with the module's sign
 export function modulePicture(id, size = 96) {
   return pic('m:' + id, size, (c) => {
@@ -80,8 +75,8 @@ export function scrapPicture(size = 64) {
 const NODE = {
   patrol(c) { for (const [x, y] of [[50, 30], [28, 62], [72, 62]]) { line(c, [[x, y + 18], [x + 16, y - 12], [x - 16, y - 12]], true); fill(c, '#ff7ab0'); ink(c, 5); } },
   asteroids(c) { line(c, [[30, 22], [62, 16], [84, 40], [74, 74], [42, 86], [16, 60]], true); fill(c, '#a8a4b5'); ink(c, 6); disc(c, 44, 44, 8); fill(c, '#7d7990'); disc(c, 62, 62, 5); fill(c, '#7d7990'); },
-  chase(c) { line(c, [[50, 10], [70, 40], [58, 40], [58, 58], [42, 58], [42, 40], [30, 40]], true); fill(c, '#fff'); ink(c, 5); line(c, [[14, 92], [26, 70], [74, 70], [86, 92]], true); fill(c, '#ff6a55'); ink(c, 6); },
-  nebula(c) { for (const [x, y, r, col] of [[40, 46, 30, '#8f7be8'], [62, 58, 26, '#d07be8'], [52, 36, 18, '#b8a8ff']]) { disc(c, x, y, r); fill(c, col); } disc(c, 50, 50, 8); fill(c, '#fff'); },
+  swarm(c) { for (const [x, y, k] of [[30, 30, 0.8], [62, 24, 0.7], [44, 56, 1], [74, 58, 0.8], [26, 74, 0.7], [58, 82, 0.6]]) { line(c, [[x, y + 14 * k], [x + 12 * k, y - 8 * k], [x - 12 * k, y - 8 * k]], true); fill(c, '#ff9ac8'); ink(c, 4); } },
+  minefield(c) { for (const [x, y] of [[32, 34], [68, 40], [46, 70]]) { for (let i = 0; i < 6; i++) { const a = (i * TAU) / 6; line(c, [[x + Math.cos(a) * 11, y + Math.sin(a) * 11], [x + Math.cos(a) * 18, y + Math.sin(a) * 18]]); ink(c, 5); } disc(c, x, y, 12); fill(c, '#a8a4b5'); ink(c, 5); disc(c, x, y, 4); fill(c, '#ff6a55'); } },
   elite(c) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * TAU) / 10, r = i % 2 ? 18 : 40; c[i ? 'lineTo' : 'moveTo'](50 + Math.cos(a) * r, 52 + Math.sin(a) * r); } c.closePath(); fill(c, '#ff5c6c'); ink(c, 6); },
   boss(c) { line(c, [[10, 30], [90, 30], [80, 60], [62, 60], [50, 86], [38, 60], [20, 60]], true); fill(c, '#c46bff'); ink(c, 6); for (const x of [28, 72]) { disc(c, x, 44, 7); fill(c, INK); } disc(c, 50, 48, 9); fill(c, '#ff6a55'); ink(c, 4); },
   yard(c) { c.beginPath(); c.arc(34, 34, 20, Math.PI * 0.35, Math.PI * 1.65); c.lineTo(34, 34); c.closePath(); fill(c, '#dfe7f5'); ink(c, 6); line(c, [[40, 40], [78, 78]]); ink(c, 20); line(c, [[40, 40], [78, 78]]); c.strokeStyle = '#dfe7f5'; c.lineWidth = 9; c.stroke(); },

@@ -1,6 +1,6 @@
 // The offline cache of the game; the logic is in kit/sw-core.js. tools/release.mjs writes VERSION and ASSETS: run it
 // for every release (`node tools/release.mjs X.Y.Z`) and after adding or removing a file (`--assets`).
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const ASSETS = [
   './',
   'art.js',
@@ -9,6 +9,7 @@ const ASSETS = [
   'client.js',
   'core.js',
   'encounters.js',
+  'enemies.js',
   'hubnav.js',
   'icons/apple-touch-icon.png',
   'icons/favicon-64.png',
@@ -67,7 +68,6 @@ const ASSETS = [
   'manifest.zh.webmanifest',
   'modules.js',
   'run.js',
-  'ships.js',
   'sounds.js',
   'version.js',
   'view.js',

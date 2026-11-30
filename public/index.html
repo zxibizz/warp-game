@@ -38,70 +38,31 @@
   .pips i { width: 7px; height: 16px; border-radius: 2px; background: rgba(255, 255, 255, .18); }
   .pips i.h { background: #f3f6ff; }
   /* the fight: the bar at the top, the goal, the hints */
-  .hud #ammoPill { margin-left: auto; }
-  .hud .jump { position: relative; overflow: hidden; gap: 4px; padding: 0 12px; color: #fff; }
-  .hud .jump i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(127, 227, 255, .28); pointer-events: none; }
-  .hud .jump.ready { background: var(--gold); color: var(--cta-ink); animation: pulse 1.2s ease-in-out infinite; }
-  .hud .jump.ready i { display: none; }
-  .hud .jump svg, .hud .jump span { position: relative; }
+  .hud .pips { margin-left: auto; }
   #goal { position: absolute; left: 0; right: 0; top: calc(var(--top) + 64px); text-align: center; font-weight: 800; font-size: 17px; padding: 0 20px;
     text-shadow: 0 2px 6px rgba(0, 0, 0, .7); pointer-events: none; animation: goal 3.6s both; }
   @keyframes goal { 0% { opacity: 0; translate: 0 -8px; } 10%, 80% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
-  #hint { position: absolute; left: 0; right: 0; bottom: calc(var(--panel, 200px) + 10px); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 16px;
+  #hint { position: absolute; left: 0; right: 0; top: calc(var(--top) + 128px); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 16px;
     font-size: 14px; font-weight: 700; text-align: center; text-shadow: 0 1px 4px #000; pointer-events: none; }
   #hint span { background: rgba(8, 12, 30, .6); border-radius: 10px; padding: 2px 8px; }
   #hint svg { width: 16px; height: 16px; vertical-align: -3px; }
-  /* the panel under the field: the weapons' cards, the power, the buttons */
-  #panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px calc(var(--right) + 10px) calc(var(--bottom) + 8px) calc(var(--left) + 10px);
-    display: flex; flex-direction: column; gap: 8px; background: linear-gradient(rgba(8, 12, 30, 0), rgba(8, 12, 30, .7) 18px); }
-  .prow { display: flex; gap: 8px; align-items: stretch; justify-content: center; }
-  .wcard { position: relative; flex: 1 1 0; max-width: 128px; min-width: 0; display: flex; border-radius: 16px; background: rgba(20, 28, 60, .85); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .12); }
-  .wcard .aim { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 7px 8px 8px; color: #fff; text-align: left; }
-  .wcard .top { display: flex; align-items: center; gap: 5px; width: 100%; }
-  .wcard .mi { width: 26px; height: 26px; flex: none; }
-  .wcard .nm { font-size: 12px; font-weight: 800; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .wcard .ch { display: block; width: 100%; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .15); overflow: hidden; }
-  .wcard .ch i { display: block; height: 100%; width: 0; background: #bfe6ff; border-radius: 3px; }
-  .wcard .tg { position: absolute; right: 36px; top: 7px; width: 20px; height: 20px; opacity: 0; pointer-events: none; }
-  .wcard.nob .tg { right: 7px; }
-  #cards.many .nm { display: none; }
-  .wcard .n { position: absolute; left: 4px; top: 3px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--gold); color: var(--cta-ink); font-size: 10px; font-weight: 900; line-height: 15px; text-align: center; pointer-events: none; }
-  .wcard .n:empty { display: none; }
-  .wcard .bolt { width: 30px; flex: none; border-left: 1px solid rgba(255, 255, 255, .1); color: var(--gold); font-size: 16px; font-weight: 900; }
-  .wcard.off { opacity: .5; }
-  .wcard.off .bolt { color: rgba(255, 255, 255, .45); }
-  .wcard.ready .ch i { background: var(--gold); }
-  .wcard.ready { box-shadow: inset 0 0 0 2px rgba(255, 207, 74, .7); }
-  .wcard.aimed .tg { opacity: 1; }
-  .wcard.aimed .ch i { background: #ff9a7a; }
-  .wcard.aimed.ready .ch i { background: var(--gold); }
-  .wcard.sel { box-shadow: inset 0 0 0 3px var(--gold), 0 0 16px rgba(255, 207, 74, .55); transform: translateY(-3px); }
-  .wcard.empty { opacity: .3; pointer-events: none; }
-  .pw { display: flex; align-items: center; border-radius: 22px; background: rgba(20, 28, 60, .85); }
-  .pw button { width: 42px; height: 42px; font-size: 24px; font-weight: 800; color: #fff; }
-  .pw button:active { transform: scale(.92); }
-  .pw .pc { display: flex; align-items: center; gap: 5px; }
-  .pw .pc img { width: 20px; height: 20px; }
-  .pw .cells { display: flex; gap: 3px; }
-  .pw .cells i { width: 9px; height: 18px; border-radius: 3px; background: rgba(255, 255, 255, .2); }
-  .pw .cells i.on { background: #a6f06e; }
-  .pw .cells i.br { background: var(--hot); }
-  .pw .cells i.ion { background: #7fd7ff; }
-  .rx { display: flex; align-items: center; gap: 4px; padding: 0 12px; border-radius: 22px; background: rgba(20, 28, 60, .85); font-weight: 800; font-size: 18px; }
-  .rx img { width: 22px; height: 22px; }
-  .rx.full b { color: var(--hot); }
-  #acts { justify-content: flex-start; }
-  .hold { width: 54px; height: 46px; border-radius: 23px; background: rgba(20, 28, 60, .85); color: #fff; display: grid; place-items: center; }
-  .hold svg { width: 26px; height: 26px; grid-area: 1 / 1; }
-  .hold .off { display: none; }
-  .hold.held { background: var(--gold); color: var(--cta-ink); }
-  .hold.held .on { display: none; }
-  .hold.held .off { display: block; }
-  .ab { position: relative; width: 46px; height: 46px; border-radius: 50%; background: rgba(20, 28, 60, .85); overflow: hidden; --cd: 0; }
-  .ab img { width: 34px; height: 34px; opacity: calc(1 - var(--cd) * .6); }
-  .ab i { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; background: conic-gradient(rgba(8, 12, 30, .6) calc(var(--cd) * 360deg), transparent 0); }
-  .ab.ready { box-shadow: 0 0 0 3px #7fe3ff, 0 0 14px rgba(127, 227, 255, .6); }
-  .ab.on { box-shadow: 0 0 0 3px var(--gold); }
+  /* the strip under the field: the finger pulls here (never over the field); the dash charges in its corner */
+  #strip { position: absolute; left: calc(var(--left) + 10px); right: calc(var(--right) + 10px); bottom: calc(var(--bottom) + 8px); height: var(--strip, 128px);
+    max-width: 520px; margin: 0 auto; border-radius: 22px; touch-action: none; user-select: none; -webkit-user-select: none;
+    background: linear-gradient(rgba(255, 255, 255, .07), rgba(255, 255, 255, .03)); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .18); }
+  #strip.aiming { background: linear-gradient(rgba(80, 150, 255, .2), rgba(80, 150, 255, .1)); box-shadow: inset 0 0 0 1.5px rgba(140, 200, 255, .7); }
+  #strip .tip { position: absolute; left: 0; right: 0; top: 14px; text-align: center; font-size: 13px; font-weight: 600; color: rgba(223, 231, 245, .55); pointer-events: none; }
+  #strip.aiming .tip { visibility: hidden; }
+  .charges { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 10px; pointer-events: none; }
+  .charges i { position: relative; width: 26px; height: 26px; border-radius: 50%; background: rgba(255, 255, 255, .1); box-shadow: 0 0 0 2px #0d1630; --k: 0; }
+  .charges i::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(rgba(74, 168, 255, .7) calc(var(--k) * 360deg), transparent 0); }
+  .charges i.on { background: #4aa8ff; }
+  .charges i.on::before { display: none; }
+  .charges i::after { content: "⚡"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: rgba(255, 255, 255, .45); }
+  .charges i.on::after { color: #fff; }
+  .layers { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; pointer-events: none; }
+  .layers i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 3px rgba(111, 227, 200, .25); }
+  .layers i.on { box-shadow: inset 0 0 0 3px #6fe3c8; }
   /* between the fights: the ship's row, the map */
   .shiprow { display: flex; gap: 5px; align-items: flex-start; justify-content: center; }
   .slot { position: relative; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -163,25 +124,12 @@
 <body>
 <div class="hud" id="hud" hidden>
   <button class="ib solid" id="btnPause" data-t-aria="kit.pause"><svg><use href="#i-pause"/></svg></button>
-  <button class="pill jump" id="btnJump" data-t-aria="a11y.jump"><i id="jumpFill"></i><svg><use href="#i-jump"/></svg><span id="jumpN"></span></button>
-  <span class="pill num" id="ammoPill" data-t-aria="a11y.missiles"><img class="nut" id="ammoPic" alt=""><span id="ammoN">0</span></span>
+  <span class="pips" id="hudPips" role="img"></span>
   <span class="pill num" id="scrapPill" data-t-aria="a11y.scrap"><img class="nut" id="nutHud" alt=""><span id="scrapN">0</span></span>
 </div>
 <div id="goal" hidden></div>
 <div id="hint" hidden></div>
-<div id="panel" hidden>
-  <div class="prow" id="cards"></div>
-  <div class="prow" id="powers">
-    <div class="pw" data-room="shield"><button class="dn" data-t-aria="a11y.less">−</button><span class="pc"><img alt=""><span class="cells"></span></span><button class="up" data-t-aria="a11y.more">+</button></div>
-    <div class="pw" data-room="engine"><button class="dn" data-t-aria="a11y.less">−</button><span class="pc"><img alt=""><span class="cells"></span></span><button class="up" data-t-aria="a11y.more">+</button></div>
-    <span class="rx" id="rx" data-t-aria="a11y.reactor"><img id="rxPic" alt=""><b id="rxN">0</b></span>
-  </div>
-  <div class="prow" id="acts">
-    <button class="hold" id="btnHold" data-t-aria="a11y.hold"><svg class="on"><use href="#i-pause"/></svg><svg class="off"><use href="#i-play"/></svg></button>
-    <button class="ab" id="btnBoost" hidden><img alt=""><i></i></button>
-    <button class="ab" id="btnCloak" hidden><img alt=""><i></i></button>
-  </div>
-</div>
+<div id="strip" hidden><span class="tip" data-t="hint.strip">pull here</span><span class="charges" id="charges"></span><span class="layers" id="layers"></span></div>
 
 <main id="home" class="screen" hidden>
   <div class="bar">
@@ -231,12 +179,6 @@
     <div class="yrow">
       <span class="pips" id="yardPips" role="img"></span>
       <button class="buy" id="btnRepair" data-t-aria="a11y.repair"><svg><use href="#i-wrench"/></svg><span id="repairN"></span></button>
-    </div>
-    <div class="yrow">
-      <span class="chip num" data-t-aria="a11y.reactor"><img class="nut" id="rxYardPic" alt=""><span id="rxYard">5</span></span>
-      <button class="buy" id="btnReactor" data-t-aria="a11y.reactor"><svg><use href="#i-up"/></svg><span id="reactorN"></span></button>
-      <span class="chip num" data-t-aria="a11y.missiles"><img class="nut" id="ammoYardPic" alt=""><span id="ammoYard">0</span></span>
-      <button class="buy" id="btnAmmo" data-t-aria="a11y.missiles"><span>+3</span><span id="ammoPrice"></span></button>
     </div>
     <div id="yardSlots" style="display: contents"></div>
     <div id="yardStock" style="display: contents"></div>

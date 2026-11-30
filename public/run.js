@@ -3,29 +3,27 @@
 // it gives before the choice. The run's state is plain data: it is saved as it is and a bot can play it (bot.js).
 //
 // Levels belong to the slots: a module put into a level 2 slot works at level 2, so trying another one costs nothing.
-// The ship has three weapon slots, a shield, an engine and two auxiliaries; the reactor and the missiles are the
-// run's too.
+// The ship has two weapon slots, an engine, a shield and two auxiliaries.
 import { rng, mix } from './base.js';
 import { MODULES, MODULE_IDS, MAX_LVL, idsOf } from './modules.js';
 import { HULL, START } from './core.js';
 
 export const SECTORS = 3;
 export const COLS = [2, 3, 2];          // nodes to choose from in each column of a sector
-export const SLOT_KEYS = ['w0', 'w1', 'w2', 'shield', 'engine', 'aux0', 'aux1'];
-export const KEYS_OF = { weapon: ['w0', 'w1', 'w2'], shield: ['shield'], engine: ['engine'], aux: ['aux0', 'aux1'] };
+export const SLOT_KEYS = ['w0', 'w1', 'engine', 'shield', 'aux0', 'aux1'];
+export const KEYS_OF = { weapon: ['w0', 'w1'], engine: ['engine'], shield: ['shield'], aux: ['aux0', 'aux1'] };
 export const slotOf = (key) => (key[0] === 'w' ? 'weapon' : key.startsWith('aux') ? 'aux' : key);
-export const REACTOR_MAX = 10;
-// level: the price of level 2 and of level 3; repair: of a hull point; missiles: three of them
-export const PRICE = { level: [0, 0, 40, 65], repair: 2, module: 45, reroll: 8, skip: 15, dup: 35, reactor: (lvl) => 20 + 8 * (lvl - 5), missiles: 10 };
-export const BOSS_REPAIR = 6;           // hull a beaten boss gives back
-const TYPES = ['patrol', 'asteroids', 'chase', 'nebula'];
-const REWARD_SLOTS = ['weapon', 'weapon', 'shield', 'engine', 'aux', 'aux'];
+// level: the price of level 2 and of level 3; repair: of a hull point
+export const PRICE = { level: [0, 0, 35, 60], repair: 14, module: 45, reroll: 8, skip: 15, dup: 35 };
+export const BOSS_REPAIR = 2;           // hull a beaten boss gives back
+const TYPES = ['patrol', 'asteroids', 'swarm', 'minefield'];
+const REWARD_SLOTS = ['weapon', 'weapon', 'engine', 'shield', 'aux', 'aux'];
 
 export function newRun(seed = 1) {
   const run = {
-    v: 2, seed: seed >>> 0, sector: 0, col: -1, at: 0, phase: 'map', map: null,
-    hull: HULL, hullMax: HULL, scrap: 0, reactor: START.reactor, missiles: START.missiles,
-    slots: { w0: { ...START.weapons[0] }, w1: { ...START.weapons[1] }, w2: { id: null, lvl: 1 }, shield: { ...START.shield }, engine: { ...START.engine }, aux0: { id: null, lvl: 1 }, aux1: { id: null, lvl: 1 } },
+    v: 3, seed: seed >>> 0, sector: 0, col: -1, at: 0, phase: 'map', map: null,
+    hull: HULL, hullMax: HULL, scrap: 0,
+    slots: { w0: { ...START.weapons[0] }, w1: { id: null, lvl: 1 }, engine: { ...START.engine }, shield: { ...START.shield }, aux0: { id: null, lvl: 1 }, aux1: { id: null, lvl: 1 } },
     offers: [], bonus: 0, stock: [], rerolls: 0, fights: 0, kills: 0, time: 0, got: 0,
   };
   run.map = genSector(run);
@@ -49,7 +47,7 @@ export function genSector(run) {
       do type = pickFrom(rand, pool); while (col.some((q) => q.type === type));
       let reward;
       if (type === 'elite') reward = { kind: 'module', id: pickFrom(rand, MODULE_IDS.filter((id) => !have.includes(id))) };
-      else if (type === 'nebula' || rand() < 0.45) reward = { kind: 'scrap' };
+      else if (type === 'minefield' || rand() < 0.45) reward = { kind: 'scrap' };
       else reward = { kind: 'module', slot: pickFrom(rand, REWARD_SLOTS) };
       col.push({ type, reward, next: [] });
     }
@@ -78,7 +76,7 @@ export const nodeNow = (run) => (run.col >= COLS.length ? { type: 'boss', reward
 export function shipOf(run) {
   const s = run.slots;
   return {
-    hull: run.hull, hullMax: run.hullMax, reactor: run.reactor, missiles: run.missiles,
+    hull: run.hull, hullMax: run.hullMax,
     weapons: KEYS_OF.weapon.map((k) => s[k]).filter((w) => w.id).map((w) => ({ ...w })), engine: { ...s.engine }, shield: { ...s.shield },
     aux: KEYS_OF.aux.map((k) => s[k]).filter((a) => a.id).map((a) => ({ ...a })),
   };
@@ -93,15 +91,12 @@ export function enter(run, i) {
   run.col++; run.at = i; run.phase = 'fight';
   return fightSpec(run);
 }
-// the fight is over: { won, fled, hull, scrap, missiles, time, kills }. Jumped away (not from a chase): the run goes on,
-// with nothing gained.
+// the fight is over: { won, hull, scrap, time, kills }
 export function finish(run, res) {
   if (run.phase !== 'fight') return;
   run.fights++; run.kills += res.kills || 0; run.time += res.time || 0;
-  if (res.missiles != null) run.missiles = res.missiles;
-  if (!res.won && !res.fled) { run.hull = 0; run.phase = 'over'; return; }
+  if (!res.won) { run.hull = 0; run.phase = 'over'; return; }
   run.hull = Math.max(1, res.hull);
-  if (!res.won) { run.got = 0; run.offers = []; run.bonus = 0; advance(run); return; }
   const node = nodeNow(run), rw = node.reward, have = installed(run);
   const rand = rng(mix(run.seed, 13, run.sector, run.col, run.at));
   run.got = res.scrap * (rw.kind === 'scrap' ? 2 : 1);
@@ -165,18 +160,6 @@ export function buyLevel(run, key) {
 export function repair(run) {
   if (run.phase !== 'yard' || run.hull >= run.hullMax || run.scrap < PRICE.repair) return false;
   run.scrap -= PRICE.repair; run.hull++;
-  return true;
-}
-export const reactorPrice = (run) => (run.reactor >= REACTOR_MAX ? 0 : PRICE.reactor(run.reactor));
-export function buyReactor(run) {
-  const p = reactorPrice(run);
-  if (run.phase !== 'yard' || !p || run.scrap < p) return false;
-  run.scrap -= p; run.reactor++;
-  return true;
-}
-export function buyMissiles(run) {
-  if (run.phase !== 'yard' || run.scrap < PRICE.missiles) return false;
-  run.scrap -= PRICE.missiles; run.missiles += 3;
   return true;
 }
 export function buyModule(run, id, aux = 0) {

@@ -1,46 +1,51 @@
 # Warp (warp-game)
 
-A space roguelike for a phone: fly from fight to fight across three sectors, as in FTL; a fight is a calm duel of
-two ships, played with taps and a pause. Between the fights the ship is put together out of modules. No ads, works
-offline. Live at `https://warp.games.bubas.cc`.
+A space roguelike for a phone: fly from fight to fight across three sectors; a fight is «Ricochet» — the ship is the
+shell: pull in the strip under the field, let go, and it dashes the other way, bouncing off the edges and ramming
+everything on its way. Between the fights the ship is put together out of modules. No ads, works offline. Live at
+`https://warp.games.bubas.cc`.
 
-The design and the stages are in the lab's docs (`plans/space-roguelike.md`). The fight has been rebuilt three times
+The design and the stages are in the lab's docs (`plans/space-roguelike.md`). The fight has been rebuilt four times
 on the owner's word: 0.1.0 — free flight under a dragging finger (the finger covered the view), 0.2.x — turns on
-five lanes (not fun), 0.3.0 — real time on the five lanes (still about dodging); since 0.4.0 — a duel of systems
-with a pause, as in FTL: nobody dodges by hand, the fight is about when and where to fire and where the power goes.
+five lanes (not fun), 0.3.0 — real time on the five lanes (still about dodging), 0.4.0 — a duel of systems with a
+pause, as in FTL (too simple, nothing of its own); since 0.5.0 — «Ricochet»: the finger never is over the field, and
+the question of every moment is not where to dodge but where to ram from.
 
 ## The game
 
 - **A run**: three sectors; in each a map of fights (only forward; the kind of every fight and what it gives are
   shown before the choice), then the shipyard, then the boss. A lost fight ends the run. The run is saved at every
   step; a fight interrupted by closing the game starts again, the same.
-- **A fight**: the enemy's ship at the top, the player's at the bottom. Each has four rooms — shield, weapons,
-  engine, reactor — and a hull. A weapon charges by itself while it has power; aimed at a room of the enemy it
-  fires at every charge, held it keeps its charge. A shield layer stops one shot and comes back a moment later, so
-  shots one by one do little and a volley breaks through. A hit takes hull and breaks the room it hit (a broken
-  shield holds fewer layers, broken weapons less power, a broken engine dodges less, a broken reactor feeds less);
-  rooms mend by themselves. The engine makes shots miss and charges the jump drive: a jump ends any fight but the
-  boss — a chase is won by it, elsewhere it is a retreat with nothing gained.
-- **Controls**: a tap on a weapon's card, then on a room of the enemy, aims it; a second tap on the picked card
-  holds it. The bolt on a card turns the weapon's power on or off; − and + share the reactor between the shield and
-  the engine. The round button pauses the fight — aiming and the power still work in the pause (and the settings
-  can pause by themselves when a weapon is charged and not aimed). On a keyboard: 1–4 pick a card, Q W E R aim it
-  at the shield, weapons, engine, reactor, the space bar pauses, Esc opens the menu.
-- **The ship**: three weapon slots, a shield, an engine and two auxiliary slots; the reactor's cells and the
-  missiles are bought at the shipyard. A module changes what the ship does, never just a number. Levels (1–3)
-  belong to the slots: a new module works at its slot's level; a shield's and an engine's level is also the power
-  their room can take.
-- **Fights**: a patrol, asteroids (rocks hit both ships), a chase (a stronger ship: charge the jump drive and get
-  away), a nebula (no shield holds more than one layer), an elite (carries a module), the boss (more weapons come
-  online as its hull goes down).
+- **A fight**: the field (9 × 14) above, the strip under it. A finger put down in the strip and pulled slows time
+  tenfold and shows the aim line (one bounce ahead at first); let go — the ship dashes opposite to the pull, as far
+  as it was pulled, bounces off the edges, the rocks and the enemies that survive the ram, and rams everything on
+  its way. Nothing hurts it in a dash; after one it drifts and slows down, and that is when the enemies' few, slow,
+  announced threats find it (a ring before a shot, a dashed line before a beam). Dashes are charges (two at first)
+  that come back one by one. The hull (8) is the run's: repaired at the shipyard, a little by a beaten boss and by
+  the repair bots after a won fight.
+- **Enemies**: a midge rams; a shooter and a gunship shoot slow shots after a ring; a shieldbearer has a shield in
+  front that turns after the ship — ram it from the side or the back; a beamer locks a line, then burns along it; a
+  miner leaves mines (a dash sets a mine off harmlessly and the blast hurts the enemies near it); a carrier lets out
+  midges; the flagship (the boss) has a ring of shield with one gap that turns.
+- **Fights**: a patrol (waves), asteroids (rocks to bounce off; ore gives scrap), a swarm (midges, carriers), a
+  minefield, an elite (carries a module), the boss.
+- **Controls**: only the strip (a mouse drag in it on a computer); the finger may slide out of it while pulling, a
+  release anywhere dashes; a cancelled touch is no dash; a second finger is ignored. The round button (or the space
+  bar, Esc) pauses.
+- **The ship**: two weapon slots (what a ram, a bounce, the end of a dash do), an engine (how it dashes), a shield
+  (how it takes a hit) and two auxiliaries. A module changes what a dash does (the thrusters alone are mostly
+  numbers). Levels (1–3)
+  belong to the slots: a new module works at its slot's level.
 
 ## Layout
 
 - `public/` — the game, served as it is (no build step):
-  - the rules, with no browser in them, in fixed steps from a seed, the whole state plain data: `base.js` (field,
-    step, seeded generator), `core.js` (a fight), `modules.js` (the ship's modules), `ships.js` (the enemy's
-    ships), `encounters.js` (the kinds of fights), `run.js` (the run: map, rewards, shipyard), `bot.js` (a player of
-    three skills — smart: volleys and buttons, mid: fires as soon as charged, lazy: aims once — and of whole runs);
+  - the rules, with no browser in them, in fixed steps from a seed, only + − × ÷ and `Math.sqrt` (the same bits on
+    every device; no `**`, no trigonometry), the whole state plain data: `base.js` (field, step, seeded generator, vectors), `core.js` (a
+    fight: the dash and its tracer — the aim line is the same tracer — and the damage), `modules.js` (the ship's
+    modules), `enemies.js` (the enemies), `encounters.js` (the kinds of fights and their waves), `run.js` (the run:
+    map, rewards, shipyard); `bot.js` — a player (not part of the rules: it may use trigonometry) that aims through
+    the tracer with a hand of its own, three skills, and plays whole runs;
   - `view.js`, `art.js` — drawing a fight; the pictures of the interface; `sounds.js`; `client.js` — screens and
     input; `hubnav.js` — the hub's shared "back" (the same file in every game of the hub);
   - `lang.js` and `lang/<code>.js` — the words in 13 languages;
@@ -48,7 +53,8 @@ with a pause, as in FTL: nobody dodges by hand, the fight is about when and wher
   - `kit/` — the shell from [game-kit](https://github.com/zxibizz/game-kit). **Not edited here**: change it in
     game-kit and run `tools/kit-sync.mjs`.
 - `server/` — Node 22 without dependencies: static files and `/healthz`.
-- `test/` — `core.test.js` (a fight, every module), `run.test.js` (the map, the shipyard, whole runs by the bot),
+- `test/` — `core.test.js` (the dash, the aim line against the dash, the enemies, every kind of fight, every
+  module), `run.test.js` (the map, the shipyard, whole runs by the bot, the words),
   `kit.test.js` (from game-kit).
 - `e2e/play.py` — the game in Chromium; `tools/icons.py` — the icons, drawn by the game's own code.
 
@@ -56,19 +62,21 @@ with a pause, as in FTL: nobody dodges by hand, the fight is about when and wher
 
 ```sh
 npm start                          # http://localhost:8080
-node --test test/*.test.js         # ~2 s
+node --test test/*.test.js         # ~6 s
 pwpy e2e/play.py                   # the game in Chromium, screenshots in ~/tmp/e2e/warp/
 pwpy ../game-kit/e2e/shell.py .    # the shell: offline, update, iPhone window, 13 languages
 node tools/release.mjs --assets    # after adding or removing a file in public/
 ```
 
 In the address: `?seed=N` — the run's seed; `?bot` or `?bot=mid|lazy` — the bot plays the fights;
-`?fight=<kind>&depth=N&build=laser.2,ion,missile,afterburner,hack&reactor=8` — one fight at a depth (4 a sector)
-with a given ship (a slot's level after the dot); `?perf` — the strip of frame times.
+`?fight=<kind>&depth=N&build=spikes.2,arc,thrusters.2,barrier,drones` — one fight at a depth (4 a sector) with a
+given ship (a slot's level after the dot); `?perf` — the strip of frame times.
 
-The numbers of the modules are in `TUNE` (`modules.js`), of the enemy's ships in `ships.js`, the prices in `run.js`.
-They were set with the bot, not by a person: of 40 runs the smart bot (volleys, retreats) wins 30, the mid one (fires
-as soon as charged) 23, the lazy one (aims once, never touches anything) 10; a won run is 9–12 minutes of fights.
+The numbers of the modules are in `TUNE` (`modules.js`), of the enemies in `enemies.js`, of the waves in
+`encounters.js`, the prices in `run.js`. They were set with the bot, not by a person (`~/tmp/ricochet/runs.mjs` on
+claude-vm): of 40 runs the smart bot (48 directions × 3 pulls, a 2° hand, dodges by dashing) wins 33, the mid one
+(24 × 2, a 7° hand, dashes whenever it can) 18, the lazy one (dashes straight at the nearest enemy) 2; a won run is
+6–10 minutes of fights, a fight 28 s (smart) to 51 s (mid).
 
 ## Release
 
